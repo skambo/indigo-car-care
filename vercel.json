@@ -4,6 +4,9 @@
     { "source": "/gift-cards/terms", "destination": "/gift-cards-terms.html" },
     { "source": "/gift-cards/thanks", "destination": "/gift-cards-thanks.html" },
     { "source": "/gift-cards/find", "destination": "/gift-cards-find.html" },
-    { "source": "/gift/:token", "destination": "/gift.html" }
-  ]
+    { "source": "/gift/:token", "destination": "/api/gc?a=page&token=:token" }
+  ],
+  "functions": {
+    "api/gc.js": { "includeFiles": "api/_gc/{fonts,masters}/**" }
+  }
 }

@@ -1,0 +1,100 @@
+// Local preview + test harness. NOT deployed (see .vercelignore).
+//   node scripts/gc-dev.mjs            http://localhost:3000 with an in-memory Postgres and a FAKE Paystack
+// It runs the real api/gc.js handler, the real vercel.json rewrites and the real schema. Nothing leaves your machine.
+import http from 'node:http';
+import { readFile, stat } from 'node:fs/promises';
+import { createHmac } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.json': 'application/json' };
+export const TEST_SECRET = 'sk_test_localdevelopmentkey1234567890';
+
+export async function start({ port = 3000, mockPort = 3101 } = {}) {
+  const { PGlite } = await import('@electric-sql/pglite');
+  const pg = new PGlite();
+  globalThis.__GC_DB__ = {
+    query: async (t, p) => (await pg.query(t, p)).rows,
+    tx: async stmts => pg.transaction(async t => { const out = []; for (const [text, p] of stmts) out.push((await t.query(text, p)).rows); return out; }),
+  };
+  process.env.PAYSTACK_SECRET_KEY = TEST_SECRET;
+  process.env.PAYSTACK_API_BASE = `http://localhost:${mockPort}`;
+  const { SCHEMA } = await import('../api/_gc/schema.js');
+  for (const s of SCHEMA) await pg.query(s);
+  const handler = (await import('../api/gc.js')).default;
+
+  // ── Fake Paystack ──
+  const txns = new Map();
+  const mock = http.createServer(async (req, res) => {
+    const u = new URL(req.url, 'http://x');
+    const body = await new Promise(r => { let b = ''; req.on('data', c => b += c); req.on('end', () => r(b)); });
+    const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+    if (!u.pathname.startsWith('/pay/') && req.headers.authorization !== `Bearer ${TEST_SECRET}`) return send(401, { status: false, message: 'Invalid key' });
+    if (req.method === 'POST' && u.pathname === '/transaction/initialize') {
+      const b = JSON.parse(body);
+      txns.set(b.reference, { ...b, status: 'abandoned' });
+      return send(200, { status: true, data: { authorization_url: `http://localhost:${mockPort}/pay/${b.reference}`, reference: b.reference } });
+    }
+    const v = u.pathname.match(/^\/transaction\/verify\/(.+)$/);
+    if (v) {
+      const t = txns.get(decodeURIComponent(v[1]));
+      if (!t) return send(404, { status: false, message: 'Transaction reference not found' });
+      return send(200, { status: true, data: { status: t.status, reference: t.reference, amount: t.paidAmount ?? t.amount, currency: t.paidCurrency ?? t.currency, paid_at: t.paid_at || null } });
+    }
+    const p = u.pathname.match(/^\/pay\/(.+)$/);
+    if (p) {
+      const ref = decodeURIComponent(p[1]), t = txns.get(ref);
+      const outcome = u.searchParams.get('outcome');
+      if (outcome && t) {
+        if (outcome === 'success') { t.status = 'success'; t.paid_at = new Date().toISOString(); }
+        if (outcome === 'failed') t.status = 'failed';
+        res.writeHead(302, { location: `${t.callback_url}?reference=${ref}&trxref=${ref}` }); return res.end();
+      }
+      res.writeHead(200, { 'content-type': 'text/html' });
+      return res.end(`<body style="font-family:sans-serif;background:#fff;padding:2rem"><h2>FAKE Paystack (local test)</h2><p>${ref}: KES ${(t?.amount || 0) / 100}</p>
+        <p><a href="?outcome=success">Pay successfully</a> &middot; <a href="?outcome=failed">Fail</a> &middot; <a href="?outcome=cancel">Cancel / close</a></p></body>`);
+    }
+    send(404, { status: false, message: 'Not found' });
+  });
+  await new Promise(r => mock.listen(mockPort, r));
+
+  // ── Site: static files + vercel.json rewrites + the real function ──
+  const cfg = JSON.parse(await readFile(path.join(ROOT, 'vercel.json'), 'utf8'));
+  const site = http.createServer(async (req, res) => {
+    const u = new URL(req.url, 'http://x');
+    let p = decodeURIComponent(u.pathname);
+    let search = u.search;
+    for (const r of cfg.rewrites || []) {
+      const names = [...r.source.matchAll(/:(\w+)/g)].map(m => m[1]);
+      const m = p.match(new RegExp('^' + r.source.replace(/:\w+/g, '([^/]+)') + '$'));
+      if (!m) continue;
+      let dest = r.destination; names.forEach((n, i) => { dest = dest.replace(':' + n, m[i + 1]); });
+      const du = new URL(dest, 'http://x'); p = du.pathname; search = du.search; break;
+    }
+    if (p === '/api/gc') {
+      req.url = '/api/gc' + search;
+      res.status = c => { res.statusCode = c; return res; };
+      res.json = o => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(o)); };
+      return handler(req, res);
+    }
+    if (p.endsWith('/')) p += 'index';
+    for (const c of [p, p + '.html', p + '/index.html']) {
+      try {
+        const f = path.join(ROOT, c);
+        if (!f.startsWith(ROOT) || /\/(artwork-originals|scripts|tests|node_modules)\/|\/api\//.test(f)) break;
+        if ((await stat(f)).isFile()) { res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream' }); return res.end(await readFile(f)); }
+      } catch { /* next */ }
+    }
+    res.writeHead(404); res.end('404');
+  });
+  await new Promise(r => site.listen(port, r));
+  const sign = body => createHmac('sha512', TEST_SECRET).update(body).digest('hex');
+  return { port, mockPort, txns, pg, sign, base: `http://localhost:${port}`,
+    close: async () => { await new Promise(r => site.close(r)); await new Promise(r => mock.close(r)); } };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const s = await start();
+  console.log(`Gift cards preview: ${s.base}/gift-cards  (fake Paystack on :${s.mockPort}, in-memory database)`);
+}

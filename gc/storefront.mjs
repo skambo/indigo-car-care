@@ -1,28 +1,28 @@
 import {
-  PRODUCTS, CLASSES, PROMO, EXPIRY_MONTHS, WORKSHOP_NOTE, ART_SIZE, CHECKOUT_ENABLED,
-  artOf, skuOf, variantAvailable, resolveDeepLink, priceFor, promoActive, fmtKes, fmtPromoEnd,
+  PRODUCTS, CLASSES, PROMO, EXPIRY_MONTHS, CLOSED_MESSAGE, WHATSAPP_NUMBER, ART_SIZE,
+  artOf, skuOf, variantAvailable, resolveDeepLink, priceFor, festiveOpen, fmtKes, fmtPromoEnd,
 } from './config.mjs';
+import { TERMS_VERSION, KEY_TERMS } from './terms.mjs';
 
-// Display only. The server recalculates the real price at checkout and ignores anything sent from here.
-const now = new Date();
-const live = promoActive(now);
-const endText = fmtPromoEnd();
-
-document.getElementById('offer').innerHTML = live
-  ? `<strong><span class="dot">&#9679;</span> ${PROMO.percent}% festive offer</strong><span>On every gift card until 31 December 2026</span>`
-  : `<strong>Festive offer ended</strong><span>The ${PROMO.percent}% festive offer closed on ${endText}. Standard prices apply.</span>`;
-if (!live) document.getElementById('offer').classList.add('ended');
-
+// Display only. The server recalculates the price and refuses orders after the deadline, whatever this page says.
+const open = festiveOpen(new Date());
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const wa = text => `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(text)}`;
+
+document.getElementById('offer').innerHTML = open
+  ? `<strong><span class="dot">&#9679;</span> ${PROMO.percent}% festive offer</strong><span>On every gift card until 31 December 2026</span>`
+  : `<strong>${esc(CLOSED_MESSAGE)}</strong><span><a href="${wa('Hi Indigo! I would like to enquire about gift cards.')}" target="_blank" rel="noopener">Chat on WhatsApp</a></span>`;
+if (!open) document.getElementById('offer').classList.add('ended');
+
 const products = PRODUCTS.filter(p => p.variants.some(v => variantAvailable(p, v)));
 const deep = resolveDeepLink(new URLSearchParams(location.search).get('sku'));
-const state = {}; // product code -> selected class
+const state = {};
 
 function card(p) {
   const variants = p.variants.filter(v => variantAvailable(p, v));
   state[p.code] = deep && deep.product.code === p.code && variants.some(v => v.cls === deep.cls) ? deep.cls : variants[0].cls;
   const el = document.createElement('article');
-  el.className = 'pcard'; el.id = p.code; el.dataset.code = p.code;
+  el.className = 'pcard'; el.id = p.code;
   el.innerHTML = '<div class="art"></div><div class="pbody"></div>';
   paint(el, p, variants);
   return el;
@@ -32,36 +32,81 @@ function paint(el, p, variants) {
   const v = variants.find(x => x.cls === state[p.code]);
   const art = artOf(p, v);
   const [w, h] = ART_SIZE[art];
-  const pr = priceFor(v.price, now);
   const sku = skuOf(p, v);
   el.querySelector('.art').innerHTML =
     `<img src="/images/gift-cards/${art}-640.webp" srcset="/images/gift-cards/${art}-640.webp 640w, /images/gift-cards/${art}-1200.webp 1200w" ` +
     `sizes="(min-width:1040px) 360px, (min-width:720px) 48vw, 92vw" width="${w}" height="${h}" loading="lazy" decoding="async" ` +
     `alt="${esc(p.name)} gift card${v.cls !== 'ALL' ? ', ' + CLASSES[v.cls] : ''}">`;
-  const picker = variants.length > 1
+  // The artwork prints the festive price, so once the festive edition closes no price or Buy button is shown at all.
+  const picker = open && variants.length > 1
     ? `<div class="classes" role="group" aria-label="Vehicle type">${variants.map(x =>
         `<button type="button" data-cls="${x.cls}" aria-pressed="${x.cls === v.cls}">${CLASSES[x.cls]}</button>`).join('')}</div>` : '';
+  const pr = priceFor(v.price);
   el.querySelector('.pbody').innerHTML =
     `<h3>${esc(p.name)}</h3>` +
     (p.workshopOnly ? `<span class="tag">Workshop only</span>` : '') +
     `<p class="blurb">${esc(p.blurb)}${p.workshopOnly ? ' Done at our Industrial Area workshop.' : ''}</p>` +
     picker +
-    `<div class="price"><span class="now">${fmtKes(pr.payable)}</span>` +
-      (pr.promo ? `<span class="was">${fmtKes(pr.original)}</span><span class="save">${PROMO.percent}% off</span>` : '') + `</div>` +
-    `<button class="buy" type="button" data-sku="${sku}">Buy Gift Card</button>` +
-    `<p class="note" hidden></p>` +
-    `<p class="valid">Valid for ${EXPIRY_MONTHS} months from purchase</p>`;
+    (open
+      ? `<div class="price"><span class="now">${fmtKes(pr.payable)}</span><span class="was">${fmtKes(pr.original)}</span><span class="save">${PROMO.percent}% off</span></div>` +
+        `<button class="buy" type="button" data-sku="${sku}">Buy Gift Card</button>` +
+        `<p class="valid">Valid for ${EXPIRY_MONTHS} months from purchase</p>`
+      : `<a class="btn-line" href="${wa('Hi Indigo! I would like to enquire about the ' + p.name + ' gift card.')}" target="_blank" rel="noopener">Enquire on WhatsApp</a>`);
   el.querySelectorAll('.classes button').forEach(b => b.addEventListener('click', () => {
     state[p.code] = b.dataset.cls;
     paint(el, p, variants);
     history.replaceState(null, '', '?sku=' + skuOf(p, variants.find(x => x.cls === b.dataset.cls)));
   }));
-  el.querySelector('.buy').addEventListener('click', () => {
-    if (CHECKOUT_ENABLED) { location.href = '/gift-cards/buy?sku=' + sku; return; }
-    const n = el.querySelector('.note');
-    n.textContent = 'Online checkout opens very soon. Message us on WhatsApp and we will arrange your gift card now.';
-    n.hidden = false;
+  const buy = el.querySelector('.buy');
+  if (buy) buy.addEventListener('click', () => openCheckout(p, v));
+}
+
+// ── Checkout dialog ────────────────────────────────────────────────────────
+let dlg;
+function openCheckout(p, v) {
+  const pr = priceFor(v.price);
+  if (!dlg) { dlg = document.createElement('dialog'); dlg.className = 'co'; document.body.appendChild(dlg); }
+  const cls = v.cls === 'ALL' ? '' : ` &middot; ${CLASSES[v.cls]}`;
+  dlg.innerHTML = `
+  <form method="dialog" id="coForm" novalidate>
+    <button type="button" class="x" aria-label="Close">&times;</button>
+    <p class="eyebrow">Your gift card</p>
+    <h2>${esc(p.name)}<small>${cls}</small></h2>
+    <p class="co-price"><b>${fmtKes(pr.payable)}</b> <s>${fmtKes(pr.original)}</s> <span>${PROMO.percent}% festive offer</span></p>
+    <label>Your full name<input name="purchaserName" autocomplete="name" required maxlength="80"></label>
+    <label>Your email<input name="email" type="email" autocomplete="email" required maxlength="120"></label>
+    <label>Your phone<input name="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="0712 345 678" required></label>
+    <label>Recipient's name<input name="recipientName" required maxlength="60"></label>
+    <label>Personal message <i>(optional)</i><textarea name="message" rows="3" maxlength="280" placeholder="Leave blank for a festive greeting"></textarea></label>
+    <div class="keyterms"><b>Key terms</b><ul>${KEY_TERMS.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>
+    <label class="chk"><input type="checkbox" name="acceptTerms" required> <span>I have read and accept the <a href="/gift-cards/terms" target="_blank" rel="noopener">Gift Card Terms</a></span></label>
+    <p class="err" id="coErr" role="alert" hidden></p>
+    <button class="buy" type="submit" id="coPay">Pay ${fmtKes(pr.payable)} securely</button>
+    <p class="valid">Card or M-Pesa through Paystack. Valid for ${EXPIRY_MONTHS} months from purchase.</p>
+  </form>`;
+  const form = dlg.querySelector('form'), err = dlg.querySelector('#coErr'), pay = dlg.querySelector('#coPay');
+  dlg.querySelector('.x').addEventListener('click', () => dlg.close());
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = new FormData(form);
+    const body = {
+      sku: skuOf(p, v), purchaserName: f.get('purchaserName'), email: f.get('email'), phone: f.get('phone'),
+      recipientName: f.get('recipientName'), message: f.get('message'),
+      acceptTerms: f.get('acceptTerms') === 'on', termsVersion: TERMS_VERSION, // no price is ever sent
+    };
+    const missing = ['purchaserName', 'email', 'phone', 'recipientName'].some(k => !String(body[k] || '').trim());
+    if (missing) return fail('Please fill in your details and the recipient\'s name.');
+    if (!body.acceptTerms) return fail('Please accept the Gift Card Terms to continue.');
+    pay.disabled = true; pay.textContent = 'One moment…'; err.hidden = true;
+    try {
+      const r = await fetch('/api/gc?a=checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.message || 'Something went wrong. Please try again.');
+      location.href = j.url; // Paystack hosted checkout
+    } catch (ex) { fail(ex.message); pay.disabled = false; pay.textContent = `Pay ${fmtKes(pr.payable)} securely`; }
   });
+  function fail(m) { err.textContent = m; err.hidden = false; }
+  dlg.showModal();
 }
 
 const grid = document.getElementById('grid');

@@ -1,2 +1,4 @@
 artwork-originals/
 scripts/
+tests/
+node_modules/

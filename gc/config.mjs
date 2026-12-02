@@ -2,25 +2,28 @@
 // by the server, which is the only place that calculates what a customer pays.
 // Holds no secrets. Prices mirror SERVICES in book.html; run `npm run gc:check-prices` after any change.
 
+// FESTIVE EDITION. The approved artwork prints the festive price and "10% valid through Dec 31st".
+// So these cards are sold only while the festive offer is open. After endsAt the storefront closes and
+// the server refuses new orders. There is no standard price fallback.
 export const PROMO = {
   percent: 10,
   // 31 Dec 2026 23:59:59 East Africa Time (UTC+3)
   endsAt: '2026-12-31T23:59:59+03:00',
   label: '10% festive offer',
 };
+export const CLOSED_MESSAGE = 'Festive gift cards have ended. WhatsApp us to enquire';
 
 export const EXPIRY_MONTHS = 6; // six calendar months from purchase. Joe to confirm (brief also mentions 180 days).
 export const CURRENCY = 'KES';
 export const WHATSAPP_NUMBER = '254112657174'; // existing concierge number, +254 112 657 174
 export const WORKSHOP_NOTE = 'Workshop only: Industrial Area, Nairobi';
 
-export const CHECKOUT_ENABLED = false; // Stage A: storefront only. Switched on when checkout ships.
 
 // Artwork pixel sizes (master width x height) so the storefront reserves space and nothing jumps.
 export const ART_SIZE = {
   'signature-spa': [1600, 900], 'extreme-clean': [1600, 846], 'ceramic-coating-sedan': [1600, 900],
   'ceramic-coating-suv': [1600, 900], 'aero-clean-engine': [1600, 846], 'undercarriage-deep-blast': [1600, 846],
-  'bumper-to-bumper': [1600, 900], 'sovereign-spa': [1600, 846],
+  'bumper-to-bumper': [1600, 900], 'sovereign-spa': [1600, 846], 'cabin-refresh': [1600, 845],
 };
 
 export const CLASSES = {
@@ -29,9 +32,14 @@ export const CLASSES = {
   ALL: 'All vehicles',
 };
 
+const HOLD_CERAMIC = 'Disabled until Joe confirms the fixed gift card price (booking page says final price is confirmed on-site).';
+
 // SKU = <SERVICE_CODE>_<CLASS>, e.g. BUMPER_TO_BUMPER_CRYO_ALL, EXTREME_CLEAN_SUV.
 // A deep link may omit the class (?sku=EXTREME_CLEAN) and the page preselects the first class.
-// price = standard KES price, from the existing service config. null = not confirmed, variant disabled.
+// price = standard KES price from the existing service config (book.html). null = not confirmed.
+// printed = [standard, festive] exactly as printed on the approved artwork. A variant is sold only if
+//   price matches printed[0] and the 10% festive price matches printed[1]; otherwise it is disabled.
+// hold = reason string. Any hold disables the variant until Joe confirms.
 // workshopOnly = every cryogenic / dry ice blasting service.
 // art = slug in images/gift-cards/ (null = no approved artwork yet, product disabled). A variant may carry its own art.
 export const PRODUCTS = [
@@ -42,8 +50,8 @@ export const PRODUCTS = [
     art: 'signature-spa',
     workshopOnly: false,
     variants: [
-      { cls: 'SEDAN', price: 22000 },
-      { cls: 'SUV', price: 24000 },
+      { cls: 'SEDAN', price: 22000, printed: [22000, 19800] },
+      { cls: 'SUV', price: 24000, printed: [24000, 21600] },
     ],
   },
   {
@@ -53,8 +61,8 @@ export const PRODUCTS = [
     art: 'extreme-clean',
     workshopOnly: true,
     variants: [
-      { cls: 'SEDAN', price: 32000 },
-      { cls: 'SUV', price: 34000 },
+      { cls: 'SEDAN', price: 32000, printed: [32000, 28800] },
+      { cls: 'SUV', price: 34000, printed: [34000, 30600] },
     ],
   },
   {
@@ -64,8 +72,8 @@ export const PRODUCTS = [
     art: null, // each class has its own approved design, set per variant
     workshopOnly: false,
     variants: [
-      { cls: 'SEDAN', price: 80000, art: 'ceramic-coating-sedan' },
-      { cls: 'SUV', price: 90000, art: 'ceramic-coating-suv' },
+      { cls: 'SEDAN', price: 80000, printed: [80000, 72000], art: 'ceramic-coating-sedan', hold: HOLD_CERAMIC },
+      { cls: 'SUV', price: 90000, printed: [90000, 81000], art: 'ceramic-coating-suv', hold: HOLD_CERAMIC },
     ],
   },
   {
@@ -74,7 +82,7 @@ export const PRODUCTS = [
     blurb: '100% waterless dry ice treatment for the engine bay.',
     art: 'aero-clean-engine',
     workshopOnly: true,
-    variants: [{ cls: 'ALL', price: 22000 }],
+    variants: [{ cls: 'ALL', price: 22000, printed: [22000, 19800] }],
   },
   {
     code: 'UNDERCARRIAGE_CRYO',
@@ -82,7 +90,7 @@ export const PRODUCTS = [
     blurb: 'Deep mud and grime stripping, plus protective sealant.',
     art: 'undercarriage-deep-blast',
     workshopOnly: true,
-    variants: [{ cls: 'ALL', price: 35000 }],
+    variants: [{ cls: 'ALL', price: 35000, printed: [35000, 31500] }],
   },
   {
     code: 'BUMPER_TO_BUMPER_CRYO',
@@ -90,7 +98,7 @@ export const PRODUCTS = [
     blurb: 'Complete engine, undercarriage, wheels and calipers.',
     art: 'bumper-to-bumper',
     workshopOnly: true,
-    variants: [{ cls: 'ALL', price: 75000 }],
+    variants: [{ cls: 'ALL', price: 75000, printed: [75000, 67500] }],
   },
   {
     code: 'SOVEREIGN_SPA_CRYO',
@@ -98,18 +106,18 @@ export const PRODUCTS = [
     blurb: 'Bumper-to-bumper cryogenic rebirth plus ceramic coating.',
     art: 'sovereign-spa',
     workshopOnly: true,
-    variants: [{ cls: 'ALL', price: 145000 }],
+    variants: [{ cls: 'ALL', price: 145000, printed: [145000, 130500] }],
   },
   // ── Proposed services with no approved artwork yet: listed but disabled. ──
   {
     code: 'CABIN_REFRESH',
     name: 'Indigo Cabin Refresh',
     blurb: 'Stains and odours eliminated, full interior deep clean.',
-    art: null,
+    art: 'cabin-refresh',
     workshopOnly: false,
     variants: [
-      { cls: 'SEDAN', price: 12000 },
-      { cls: 'SUV', price: 14000 },
+      { cls: 'SEDAN', price: 12000, printed: [12000, 10800] },
+      { cls: 'SUV', price: 14000, printed: [14000, 12600] },
     ],
   },
   {
@@ -118,7 +126,7 @@ export const PRODUCTS = [
     blurb: 'Crystal clarity restored, per set.',
     art: null,
     workshopOnly: false,
-    variants: [{ cls: 'ALL', price: 5000 }],
+    variants: [{ cls: 'ALL', price: 5000, printed: null }],
   },
   {
     code: 'POWERCORE_CRYO',
@@ -126,7 +134,7 @@ export const PRODUCTS = [
     blurb: 'Full engine and undercarriage decontamination.',
     art: null,
     workshopOnly: true,
-    variants: [{ cls: 'ALL', price: 49900 }],
+    variants: [{ cls: 'ALL', price: 49900, printed: null }],
   },
 ];
 
@@ -138,7 +146,8 @@ export const skuOf = (p, v) => `${p.code}_${v.cls}`;
 export const artOf = (p, v) => v.art || p.art || null;
 
 export function variantAvailable(p, v) {
-  return artOf(p, v) !== null && Number.isInteger(v.price) && v.price > 0;
+  return artOf(p, v) !== null && !v.hold && Number.isInteger(v.price) && v.price > 0 &&
+    Array.isArray(v.printed) && v.printed[0] === v.price && v.printed[1] === festivePrice(v.price);
 }
 
 export function allSkus() {
@@ -161,15 +170,18 @@ export function resolveDeepLink(q) {
   return p ? { product: p, cls: p.variants[0].cls } : null;
 }
 
-export function promoActive(now = new Date()) {
+/** True while the festive edition is on sale. Server time decides; the browser only displays. */
+export function festiveOpen(now = new Date()) {
   return now.getTime() <= new Date(PROMO.endsAt).getTime();
 }
 
-/** Price calculation. Server uses this at order creation with server time; the browser only displays. */
+export const festivePrice = standardKes => standardKes - Math.round((standardKes * PROMO.percent) / 100);
+
+/** Price lock for a new order. Returns null once the festive edition has closed (no standard price exists). */
 export function priceFor(standardKes, now = new Date()) {
-  const active = promoActive(now);
-  const discount = active ? Math.round((standardKes * PROMO.percent) / 100) : 0;
-  return { original: standardKes, discount, payable: standardKes - discount, promo: active };
+  if (!festiveOpen(now)) return null;
+  const payable = festivePrice(standardKes);
+  return { original: standardKes, discount: standardKes - payable, payable };
 }
 
 export const fmtKes = n => 'KSh ' + Number(n).toLocaleString('en-KE');

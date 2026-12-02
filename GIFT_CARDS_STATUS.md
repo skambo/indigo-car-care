@@ -1,6 +1,6 @@
 # Gift cards: status
 
-Branch `gift-cards` (local only, not pushed). Stage A complete, awaiting approval.
+Branch `gift-cards` (local only, not pushed). Stage A approved. Stage B built, awaiting approval.
 
 ## Stack facts
 - Static HTML on Vercel, no framework, no database. One existing function: `api/send-booking-email.js` (Resend, `RESEND_API_KEY`, sender `RESEND_FROM_ADDRESS` or `onboarding@resend.dev`, to guest + jkcartage2015@gmail.com). Unchanged.
@@ -13,26 +13,36 @@ Branch `gift-cards` (local only, not pushed). Stage A complete, awaiting approva
 `artwork-originals/` (not deployed, see `.vercelignore`), `scripts/`, `package.json` (sharp), `vercel.json` (4 rewrites),
 nav item "Gift Cards & Vouchers" added to `index.html`, `products.html`, `careers.html`, `blog/index.html`.
 
-## Artwork to SKU
-| Artwork | SKUs | Site price | Card price | Status |
+## Stage B: what was built
+One function `api/gc.js` (total 2 of 12). Actions: `checkout`, `settle` (thanks page callback), `webhook`, `card`, `img`, `page`.
+- `gc/config.mjs` central config. `gc/terms.mjs` terms version `GC-TERMS-2026-12-v1` (DRAFT, pending Joe).
+- `api/_gc/`: `db.js` (Neon), `schema.js` (tables `gc_orders`, `gc_cards`), `paystack.js`, `service.js` (pricing lock, verify, issue once), `render.js` (card PNG), `codes.js`.
+- Pages: checkout dialog on `/gift-cards`, `/gift-cards/thanks`, `/gift/TOKEN` (server rendered, no personal data beyond the card).
+- `scripts/gc-migrate.mjs` (`npm run gc:migrate`), `scripts/gc-dev.mjs` (local preview with in-memory Postgres and a FAKE Paystack), `tests/`.
+- Not built yet (Stage C): Joe's email, retrieval page, terms page, rate limit table.
+
+## Festive edition rules (decided)
+Cards are festive edition. After 31 Dec 2026 23:59:59 EAT the storefront hides prices and Buy buttons and shows "Festive gift cards have ended. WhatsApp us to enquire", and the server refuses new orders (HTTP 410). No standard price exists anywhere. A payment started before the deadline and paid after it keeps its locked price and sets `paid_after_promo_deadline`.
+The printed date line reads "10% valid through Dec 31st. Card Expires 6 months from purchase." The first sentence is the offer date and the second matches the panel's six month expiry, so they do not contradict. (It prints no year, and "Dec 31st" is the last day to buy, not an expiry.)
+
+## Artwork to SKU (printed wording vs mapped variants)
+Printed on every design: footer "10% valid through Dec 31st. Card Expires 6 months from purchase" (full stop on some, not on others) and a "10% OFF" or "10% FESTIVE OFFER" seal.
+| Design | Printed price lines | Mapped variants | Match | Status |
 |---|---|---|---|---|
-| signature-spa | SIGNATURE_SPA_SEDAN / _SUV | 22,000 / 24,000 | 19,800 / 21,600 | OK. Has a real QR code in the art |
-| extreme-clean | EXTREME_CLEAN_SEDAN / _SUV | 32,000 / 34,000 | 28,800 / 30,600 | OK |
-| ceramic-coating-sedan | CERAMIC_COATING_SEDAN | 80,000 | 72,000 | OK. Site calls it "Premium Graphene Ceramic Coating", price marked "confirmed on-site" |
-| ceramic-coating-suv | CERAMIC_COATING_SUV | 90,000 | 81,000 | OK, same note |
-| aero-clean-engine | AERO_CLEAN_ENGINE_CRYO_ALL | 22,000 | 19,800 | OK. Blank "Scan to book" box in the art |
-| undercarriage-deep-blast | UNDERCARRIAGE_CRYO_ALL | 35,000 | 31,500 | OK. Blank "Scan to book" box in the art |
-| bumper-to-bumper | BUMPER_TO_BUMPER_CRYO_ALL | 75,000 | 67,500 | OK |
-| sovereign-spa | SOVEREIGN_SPA_CRYO_ALL | 145,000 | 130,500 | OK |
-| **none** | CABIN_REFRESH_SEDAN / _SUV (12,000 / 14,000) | | | Disabled: no artwork |
-| **none** | HEADLIGHT_RESTORATION_ALL (5,000) | | | Disabled: no artwork |
-| **none** | POWERCORE_CRYO_ALL (49,900) | | | Disabled: no artwork |
+| signature-spa | SEDAN KSh 22,000 -> 19,800; SUV KSh 24,000 -> 21,600 | SIGNATURE_SPA_SEDAN, _SUV | yes | on sale |
+| extreme-clean | SEDAN KSh 32,000 -> 28,800; SUV KSh 34,000 -> 30,600 | EXTREME_CLEAN_SEDAN, _SUV | yes | on sale, workshop only |
+| cabin-refresh | KSh 12,000 -> 10,800; SUV: KSh 14,000 -> 12,600 | CABIN_REFRESH_SEDAN, _SUV | yes | on sale. Title reads "INDIGO CABIN REFRESH" |
+| aero-clean-engine | KSh 22,000 -> 19,800 | AERO_CLEAN_ENGINE_CRYO_ALL | yes | on sale, workshop only |
+| undercarriage-deep-blast | KSh 35,000 -> 31,500 | UNDERCARRIAGE_CRYO_ALL | yes | on sale, workshop only |
+| bumper-to-bumper | KSh 75,000 -> 67,500 | BUMPER_TO_BUMPER_CRYO_ALL | yes | on sale, workshop only |
+| sovereign-spa | KSh 145,000 -> 130,500 | SOVEREIGN_SPA_CRYO_ALL | yes | on sale, workshop only |
+| ceramic-coating-sedan | KSh 80,000 -> 72,000 | CERAMIC_COATING_SEDAN | yes | **ON HOLD** until Joe confirms fixed price |
+| ceramic-coating-suv | KSh 90,000 -> 81,000 | CERAMIC_COATING_SUV | yes | **ON HOLD**, same |
+| (no design) | HEADLIGHT_RESTORATION_ALL 5,000; POWERCORE_CRYO_ALL 49,900 | | | Disabled: no artwork |
 
-No price mismatches. Cryogenic services (Extreme Clean, Aero-Clean, Undercarriage, Bumper to Bumper, Sovereign Spa, PowerCore) are Workshop only.
+No price mismatches. The config enforces it: a variant is sold only if price and 10% price equal the printed values.
+Homepage check: only Cabin Refresh, Signature Spa and Extreme Clean have Sedan/SUV toggles. Aero-Clean, Undercarriage, Power Core, Bumper to Bumper and Sovereign Spa have one price on the homepage, so "all vehicles" stands and no class variants were added.
+QR codes: both the Signature Spa and Cabin Refresh QR images could not be decoded with two decoders (jsQR, zxing). The codes look smudged or redrawn, so they probably do not scan. Test with a phone before relying on them. Aero-Clean and Undercarriage have an empty "Scan to book" box.
 
-## For Joe / you to confirm
-- Only **8** JPGs arrived, brief says nine. Which design is missing (Cabin Refresh, Headlight, PowerCore)?
-- The artwork has the 10% price and "valid through Dec 31st" printed in it. After 31 Dec the storefront shows standard prices beside art that still says 10% off, and the personalised card will carry the printed discounted price too. New artwork or a hide-after-date rule is needed.
-- Two designs show an empty "Scan to book" box and one a real QR. QR codes are out of scope, so these ship as is unless you want them replaced.
-- Sovereign Spa and the cryo services have one site price, so they are sold as "all vehicles". Is that right?
-- Expiry: six calendar months (brief also says 180 days).
+## For Joe to confirm
+Ceramic Coating fixed prices (80,000 / 90,000). Terms wording, especially clauses 4, 5, 6. Default festive message. Six month expiry. Sovereign Spa and cryo services sold as one price for any vehicle.
