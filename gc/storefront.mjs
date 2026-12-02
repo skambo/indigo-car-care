@@ -3,6 +3,7 @@ import {
   artOf, skuOf, variantAvailable, resolveDeepLink, priceFor, festiveOpen, fmtKes, fmtPromoEnd,
 } from './config.mjs';
 import { TERMS_VERSION, KEY_TERMS } from './terms.mjs';
+import { lostHtml } from './lost.mjs';
 
 // Display only. The server recalculates the price and refuses orders after the deadline, whatever this page says.
 const open = festiveOpen(new Date());
@@ -109,6 +110,7 @@ function openCheckout(p, v) {
   dlg.showModal();
 }
 
+document.getElementById('lost').innerHTML = lostHtml();
 const grid = document.getElementById('grid');
 products.forEach(p => grid.appendChild(card(p)));
 document.getElementById('count').textContent = products.length + ' gifts';

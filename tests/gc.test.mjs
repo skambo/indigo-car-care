@@ -51,11 +51,11 @@ test('malformed Paystack secret key fails loudly', () => {
   process.env.PAYSTACK_SECRET_KEY = k; assert.doesNotThrow(() => secretKey());
 });
 
-test('checkout: server price, minor units, KES, IGC reference, metadata, card + M-Pesa channels; browser price ignored', async () => {
+test('checkout: server price, minor units, KES, IGC reference (84 bits), metadata; browser price ignored', async () => {
   const r = await post(good({ price: 1, amount: 100, amountDue: 1 })); const j = await r.json();
-  assert.equal(r.status, 200); assert.match(j.reference, /^IGC[2-9A-Z]{10}$/);
+  assert.equal(r.status, 200); assert.match(j.reference, /^IGC[2-9A-Z]{17}$/);
   const t = S.txns.get(j.reference);
-  assert.equal(t.amount, 6750000); assert.equal(t.currency, 'KES'); assert.deepEqual(t.channels, ['card', 'mobile_money']);
+  assert.equal(t.amount, 6750000); assert.equal(t.currency, 'KES'); assert.equal(t.channels, undefined); // like the booking page: dashboard default channels (card, M-Pesa)
   assert.equal(t.metadata.type, 'gift_card'); assert.equal(t.metadata.service, 'Bumper to Bumper Restoration'); assert.equal(t.metadata.vehicle_class, 'ALL');
   assert.equal(t.email, 'buyer@example.com');
   const o = await orderOf(j.reference);
@@ -131,25 +131,118 @@ test('secure link: public JSON and page leak no purchaser email, phone, referenc
   for (const t of ['x', 'a'.repeat(32), token.slice(0, 31)]) assert.equal((await fetch(`${S.base}/api/gc?a=card&token=${t}`)).status, 404);
   assert.equal((await fetch(`${S.base}/gift/${'a'.repeat(32)}`)).status, 404);
 });
-test('card image renders for ALL enabled designs and variants, and the download is the same file', async () => {
-  const seen = new Set();
+test('card images: preview ~1000px under 250 KB, full 1600px JPEG for Download, all nine designs', async () => {
+  const seen = new Set(); const sizes = [];
   for (const x of allSkus().filter(x => x.available)) {
-    const r = await post(good({ sku: x.sku, recipientName: 'Wanjiru Kamau-Mwangi', message: 'Merry Christmas! Enjoy a shiny car.' })); const ref = (await r.json()).reference; pay(ref);
+    const ref = (await (await post(good({ sku: x.sku, recipientName: 'Wanjiru Kamau-Mwangi', message: 'Merry Christmas! Enjoy a shiny car.' }))).json()).reference; pay(ref);
     const { token } = await settle(ref);
-    const img = await fetch(`${S.base}/api/gc?a=img&token=${token}`); assert.equal(img.headers.get('content-type'), 'image/png');
-    const buf = Buffer.from(await img.arrayBuffer()); const m = await sharp(buf).metadata();
-    assert.equal(m.width, 1600); assert.ok(m.height > 1400 && m.height < 1700, x.sku + ' ' + m.height);
-    const dl = await fetch(`${S.base}/api/gc?a=img&token=${token}&dl=1`); assert.match(dl.headers.get('content-disposition'), /attachment; filename="Indigo-Gift-Card-[A-Z0-9-]+\.png"/);
-    assert.ok(Buffer.from(await dl.arrayBuffer()).equals(buf));
-    await sharp(buf).resize({ width: 800 }).toFile(`${process.env.GC_SHOTS || '/tmp'}/gc-${x.sku}.png`).catch(() => {});
+    const pv = await fetch(`${S.base}/api/gc?a=img&token=${token}`); assert.equal(pv.headers.get('content-type'), 'image/jpeg');
+    const pb = Buffer.from(await pv.arrayBuffer()); const pm = await sharp(pb).metadata();
+    assert.equal(pm.width, 1000); assert.ok(pb.length < 250 * 1024, `${x.sku} preview ${pb.length}`);
+    const dl = await fetch(`${S.base}/api/gc?a=img&token=${token}&dl=1`);
+    assert.match(dl.headers.get('content-disposition'), /attachment; filename="Indigo-Gift-Card-[A-Z0-9-]+\.jpg"/);
+    const db = Buffer.from(await dl.arrayBuffer()); const dm = await sharp(db).metadata();
+    assert.equal(dm.format, 'jpeg'); assert.equal(dm.width, 1600); assert.ok(db.length < 700 * 1024, `${x.sku} full ${db.length}`);
+    sizes.push(`${x.sku}: preview ${pb.length >> 10} KB, full ${db.length >> 10} KB`);
+    await sharp(pb).toFile(`${process.env.GC_SHOTS || '/tmp'}/gc-${x.sku}.jpg`).catch(() => {});
     seen.add(x.product.art || x.variant.art);
   }
-  assert.equal(seen.size, 7); // the 7 designs that are on sale
-  // The two ceramic designs are on hold, but their cards must still render so they are ready when Joe confirms.
-  const { renderCard } = await import('../api/_gc/render.js');
-  for (const sku of ['CERAMIC_COATING_SEDAN', 'CERAMIC_COATING_SUV']) {
-    const x = findSku(sku); const buf = await renderCard({ sku, vehicle_class: x.variant.cls, workshop_only: false, recipient_name: 'Wanjiru', purchaser_name: 'Sandra', message: null, code: '7K2M-9XPA', expires_on: '2027-06-02' });
+  assert.equal(seen.size, 7);
+  const { renderFull } = await import('../api/_gc/render.js');
+  for (const sku of ['CERAMIC_COATING_SEDAN', 'CERAMIC_COATING_SUV']) { // on hold, but must render when Joe confirms
+    const x = findSku(sku); const buf = await renderFull({ sku, vehicle_class: x.variant.cls, workshop_only: false, recipient_name: 'Wanjiru', purchaser_name: 'Sandra', message: null, code: '7K2M-9XPA', expires_on: '2027-06-02' });
     assert.equal((await sharp(buf).metadata()).width, 1600); seen.add(sku);
   }
   assert.equal(seen.size, 9);
+  console.log('    ' + sizes.join('\n    '));
+});
+test('panel text is at least 48px and the redemption code at least 72px on the 1600px canvas', async () => {
+  const { tree, CODE_SIZE } = await import('../api/_gc/render.js');
+  const card = { sku: 'EXTREME_CLEAN_SUV', vehicle_class: 'SUV', workshop_only: true, recipient_name: 'A Very Long Recipient Name Indeed Yes', purchaser_name: 'Sandra', message: 'x'.repeat(280), code: '7K2M-9XPA', expires_on: '2027-06-02' };
+  const sizes = []; (function walk(n) { if (n?.props) { if (typeof n.props.style.fontSize === 'number') sizes.push([n.props.style.fontSize, n.props.children]); [].concat(n.props.children).forEach(walk); } })(tree(card));
+  assert.ok(sizes.length > 8); for (const [sz, c] of sizes) assert.ok(sz >= 48, `text under 48px: ${sz} ${c}`);
+  assert.ok(CODE_SIZE >= 72); assert.ok(sizes.some(([sz, c]) => [].concat(c).includes('7K2M-9XPA') && sz >= 72));
+});
+
+test('thanks page JS and gift page expose no purchaser email, phone or payment details; copy is updated; lost menu present', async () => {
+  const ref = await buy(); pay(ref); const { token } = await settle(ref);
+  const thanksHtml = await (await fetch(`${S.base}/gift-cards/thanks?reference=${ref}`)).text();
+  const thanksJs = await (await fetch(`${S.base}/gc/thanks.mjs`)).text();
+  assert.match(thanksJs, /Keep this page, or download the card to print and share\./); assert.ok(!/save the card|surprise them/.test(thanksJs));
+  assert.match(thanksJs, /Lost your gift card|lostHtml/); assert.ok(!/Your payment reference/.test(thanksJs));
+  const info = await (await fetch(`${S.base}/api/gc?a=card&token=${token}`)).text();
+  const settled = await (await fetch(`${S.base}/api/gc?a=settle&reference=${ref}`)).text();
+  for (const body of [thanksHtml, info, settled]) for (const secret of ['buyer@example.com', '254712345678', '0712', '67500', ref]) assert.ok(!body.includes(secret), `leaked ${secret}`);
+  const lost = await (await fetch(`${S.base}/gc/lost.mjs`)).text();
+  assert.match(lost, /mailto:jkcartage2015@gmail\.com\?subject=\$\{encodeURIComponent\('Lost gift card'\)\}/); assert.match(lost, /tel:\+254112657174/);
+  assert.match(lost, /Buyer's name/); assert.match(lost, /Paystack reference/);
+});
+test('thanks page: refresh and repeat visits give the same card; unknown or short references give nothing', async () => {
+  const ref = await buy(); pay(ref);
+  const a = await (await fetch(`${S.base}/api/gc?a=settle&reference=${ref}`)).json(); const b = await (await fetch(`${S.base}/api/gc?a=settle&reference=${ref}`)).json();
+  assert.equal(a.state, 'issued'); assert.equal(a.token, b.token);
+  for (const bad of ['IGC', 'IGC2222', 'IGC' + '2'.repeat(17), '', "' OR 1=1 --"]) assert.notEqual((await (await fetch(`${S.base}/api/gc?a=settle&reference=${encodeURIComponent(bad)}`)).json()).state, 'issued');
+});
+test('no find page and no rate limit table exist; terms page and links work', async () => {
+  assert.equal((await fetch(`${S.base}/gift-cards/find`)).status, 404);
+  const tables = (await S.pg.query("SELECT table_name FROM information_schema.tables WHERE table_name LIKE 'gc_%' ORDER BY 1")).rows.map(r => r.table_name);
+  assert.deepEqual(tables, ['gc_cards', 'gc_orders']);
+  const page = await fetch(`${S.base}/gift-cards/terms`); assert.equal(page.status, 200);
+  const js = await (await fetch(`${S.base}/gc/terms-page.mjs`)).text(); assert.match(js, /Back to gift cards/); assert.match(js, /\/gift-cards/);
+  const t = await import('../gc/terms.mjs'); assert.equal(t.TERMS_VERSION, 'GC-TERMS-2026-12-v1'); assert.equal(t.TERMS.length, 10); assert.equal(t.KEY_TERMS.length, 4);
+  for (const f of ['/gift-cards', '/gift-cards/thanks']) assert.equal((await fetch(S.base + f)).status, 200);
+});
+
+// ── Joe's email ──
+const sale = async (o = {}) => { const ref = await buy(o); pay(ref); const r = await settle(ref, 'http://localhost:3211'); return { ref, ...r }; };
+test("Joe's email: one per sale, to Joe, subject, attachment is the Download file, all details, register row has 11 columns, WhatsApp link, no admin link", async () => {
+  S.emails.length = 0;
+  const { ref, token } = await sale({ purchaserName: 'Sandra Kambo', recipientName: 'Wanjiru', email: 'sandra@example.com', phone: '0712 345 678' });
+  await Promise.all([settle(ref, 'http://localhost:3211'), settle(ref, 'http://localhost:3211'), settle(ref, 'http://localhost:3211')]);
+  assert.equal(S.emails.length, 1);
+  const m = S.emails[0]; const card = (await cards()).find(c => c.paystack_reference === ref);
+  assert.deepEqual(m.to, ['jkcartage2015@gmail.com']); assert.equal(m.from, 'gifts@example.test');
+  assert.equal(m.subject, 'New gift card sale: Bumper to Bumper Restoration for Wanjiru');
+  assert.equal(m.attachments.length, 1); assert.equal(m.attachments[0].filename, `Indigo-Gift-Card-${card.code}.jpg`);
+  const att = Buffer.from(m.attachments[0].content, 'base64'); const dl = Buffer.from(await (await fetch(`${S.base}/api/gc?a=img&token=${token}&dl=1`)).arrayBuffer());
+  assert.ok(att.equals(dl), 'attachment must be byte identical to the Download file');
+  for (const v of [card.code, 'Bumper to Bumper Restoration', 'All vehicles', 'Sandra Kambo', 'sandra@example.com', '254712345678', 'KES 67,500', ref, `http://localhost:3211/gift/${token}`, 'Wanjiru'])
+    assert.ok(m.text.includes(v) && m.html.includes(v.replace(/&/g, '&amp;')), 'missing ' + v);
+  const rowLine = m.text.split('\n').find(l => l.startsWith(card.code + '\t')); const cols = rowLine.split('\t');
+  assert.equal(cols.length, 11);
+  const today = new Date().toISOString().slice(0, 10);
+  assert.deepEqual([cols[0], cols[3], cols[4], cols[5], cols[6], cols[7], cols[8], cols[9], cols[10]], [card.code, 'Bumper to Bumper Restoration', 'All vehicles', 'Wanjiru', 'Sandra Kambo', '254712345678', 'sandra@example.com', '67500', ref]);
+  assert.match(cols[1], /^\d{4}-\d{2}-\d{2}$/); assert.match(cols[2], /^\d{4}-\d{2}-\d{2}$/);
+  const wa = m.text.match(/https:\/\/wa\.me\/254712345678\?text=\S+/)[0]; assert.ok(decodeURIComponent(wa).includes(`/gift/${token}`));
+  assert.ok(!/admin|dashboard|login|redeem\//i.test(m.html.replace(/Redemption code/gi, '')));
+  const row = await S.pg.query('SELECT owner_email_sent_at, owner_email_error FROM gc_cards WHERE id=$1', [card.id]); assert.ok(row.rows[0].owner_email_sent_at); assert.equal(row.rows[0].owner_email_error, null);
+});
+test("Joe's email: register row survives tabs and newlines in customer text; late payments are flagged", async () => {
+  const { buildOwnerEmail } = await import('../api/_gc/ownerEmail.js');
+  const card = { code: 'ABCD-2345', purchase_date: '2027-01-01', expires_on: '2027-07-01', service_name: 'S', vehicle_class: 'SUV', recipient_name: "Ann\tO'Neil\n", purchaser_name: 'Bob\r\nB', purchaser_phone: '254712345678', purchaser_email: 'b@x.co', paystack_reference: 'IGCX', token: 't'.repeat(32), workshop_only: false };
+  const m = buildOwnerEmail(card, { amount_paid: 1000, paid_after_promo_deadline: true }, 'https://indigocarcare.com');
+  assert.equal(m.row.split('\t').length, 11); assert.ok(!m.row.includes('\n')); assert.match(m.text, /Paid after the festive offer deadline/);
+  assert.ok(!buildOwnerEmail(card, { amount_paid: 1000, paid_after_promo_deadline: false }, 'https://x').text.includes('Paid after the festive offer deadline'));
+});
+test("Joe's email failure never blocks the card, is recorded, and is retried by the next callback or webhook without a duplicate card", async () => {
+  S.emails.length = 0; S.flags.failEmails = true;
+  const ref = await buy(); pay(ref); const r = await settle(ref, 'http://localhost:3211');
+  assert.equal(r.state, 'issued'); assert.equal(S.emails.length, 0);
+  let c = (await S.pg.query('SELECT id, owner_email_sent_at, owner_email_error FROM gc_cards WHERE paystack_reference=$1', [ref])).rows; assert.equal(c.length, 1); assert.equal(c[0].owner_email_sent_at, null); assert.match(c[0].owner_email_error, /Resend 500/);
+  S.flags.failEmails = false;
+  const raw = JSON.stringify({ event: 'charge.success', data: { reference: ref, metadata: { type: 'gift_card' } } });
+  await fetch(`${S.base}/api/gc?a=webhook`, { method: 'POST', body: raw, headers: { 'x-paystack-signature': S.sign(raw) } });
+  c = (await S.pg.query('SELECT owner_email_sent_at, owner_email_error FROM gc_cards WHERE paystack_reference=$1', [ref])).rows; assert.equal(c.length, 1); assert.ok(c[0].owner_email_sent_at); assert.equal(c[0].owner_email_error, null); assert.equal(S.emails.length, 1);
+  const k = process.env.RESEND_API_KEY; delete process.env.RESEND_API_KEY; // no key: recorded, nothing thrown
+  const ref2 = await buy(); pay(ref2); assert.equal((await settle(ref2)).state, 'issued');
+  assert.match((await S.pg.query('SELECT owner_email_error e FROM gc_cards WHERE paystack_reference=$1', [ref2])).rows[0].e, /RESEND_API_KEY/); process.env.RESEND_API_KEY = k;
+});
+test('callback path alone issues the card AND sends the email (no webhook needed)', async () => {
+  S.emails.length = 0; const ref = await buy(); pay(ref);
+  const r = await (await fetch(`${S.base}/api/gc?a=settle&reference=${ref}`)).json(); assert.equal(r.state, 'issued'); assert.equal(S.emails.length, 1);
+});
+test('WhatsApp share and book links carry the secure link and the code', async () => {
+  const js = await (await fetch(`${S.base}/gc/thanks.mjs`)).text();
+  assert.match(js, /wa\.me\/\?text=\$\{encodeURIComponent\(shareMsg\)\}/); assert.match(js, /Open it here: \$\{link\}/); assert.match(js, /I would like to book my gift card service\. My redemption code is \$\{info\.code\}/);
+  assert.ok(!/\bSent\b/.test(js));
 });

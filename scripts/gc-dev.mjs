@@ -11,26 +11,40 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.woff2': 'font/woff2', '.jpg': 'image/jpeg', '.mp4': 'video/mp4', '.json': 'application/json' };
 export const TEST_SECRET = 'sk_test_localdevelopmentkey1234567890';
 
-export async function start({ port = 3000, mockPort = 3101 } = {}) {
-  const { PGlite } = await import('@electric-sql/pglite');
-  const pg = new PGlite();
-  globalThis.__GC_DB__ = {
-    query: async (t, p) => (await pg.query(t, p)).rows,
-    tx: async stmts => pg.transaction(async t => { const out = []; for (const [text, p] of stmts) out.push((await t.query(text, p)).rows); return out; }),
-  };
-  process.env.PAYSTACK_SECRET_KEY = TEST_SECRET;
+// realDb: use the real Neon database from DATABASE_URL instead of the in-memory one (see scripts/gc-live-test.mjs).
+export async function start({ port = 3000, mockPort = 3101, realDb = false } = {}) {
+  let pg = null;
+  if (!realDb) {
+    const { PGlite } = await import('@electric-sql/pglite');
+    pg = new PGlite();
+    globalThis.__GC_DB__ = {
+      query: async (t, p) => (await pg.query(t, p)).rows,
+      tx: async stmts => pg.transaction(async t => { const out = []; for (const [text, p] of stmts) out.push((await t.query(text, p)).rows); return out; }),
+    };
+  }
+  process.env.PAYSTACK_SECRET_KEY = realDb ? (process.env.PAYSTACK_SECRET_KEY || TEST_SECRET) : TEST_SECRET;
   process.env.PAYSTACK_API_BASE = `http://localhost:${mockPort}`;
+  process.env.RESEND_API_KEY = 're_fake_local_key';
+  process.env.RESEND_API_BASE = `http://localhost:${mockPort}`;
+  process.env.RESEND_FROM_ADDRESS = 'gifts@example.test';
   const { SCHEMA } = await import('../api/_gc/schema.js');
-  for (const s of SCHEMA) await pg.query(s);
+  const { query: dbq } = await import('../api/_gc/db.js');
+  for (const s of SCHEMA) await dbq(s);
   const handler = (await import('../api/gc.js')).default;
 
   // ── Fake Paystack ──
   const txns = new Map();
+  const emails = []; const flags = { failEmails: false };
   const mock = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x');
     const body = await new Promise(r => { let b = ''; req.on('data', c => b += c); req.on('end', () => r(b)); });
     const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
-    if (!u.pathname.startsWith('/pay/') && req.headers.authorization !== `Bearer ${TEST_SECRET}`) return send(401, { status: false, message: 'Invalid key' });
+    if (req.method === 'POST' && u.pathname === '/emails') { // fake Resend
+      if (!/^Bearer re_/.test(req.headers.authorization || '')) return send(401, { message: 'bad key' });
+      if (flags.failEmails) return send(500, { message: 'resend is down' });
+      emails.push(JSON.parse(body)); return send(200, { id: 'fake-email-' + emails.length });
+    }
+    if (!u.pathname.startsWith('/pay/') && req.headers.authorization !== `Bearer ${process.env.PAYSTACK_SECRET_KEY}`) return send(401, { status: false, message: 'Invalid key' });
     if (req.method === 'POST' && u.pathname === '/transaction/initialize') {
       const b = JSON.parse(body);
       txns.set(b.reference, { ...b, status: 'abandoned' });
@@ -89,8 +103,8 @@ export async function start({ port = 3000, mockPort = 3101 } = {}) {
     res.writeHead(404); res.end('404');
   });
   await new Promise(r => site.listen(port, r));
-  const sign = body => createHmac('sha512', TEST_SECRET).update(body).digest('hex');
-  return { port, mockPort, txns, pg, sign, base: `http://localhost:${port}`,
+  const sign = body => createHmac('sha512', process.env.PAYSTACK_SECRET_KEY).update(body).digest('hex');
+  return { port, mockPort, txns, pg, sign, emails, flags, base: `http://localhost:${port}`,
     close: async () => { await new Promise(r => site.close(r)); await new Promise(r => mock.close(r)); } };
 }
 

@@ -35,7 +35,7 @@ export async function initialize({ email, amountKes, reference, callbackUrl, met
       currency: 'KES',
       reference,
       callback_url: callbackUrl,
-      channels: ['card', 'mobile_money'], // card and M-Pesa
+      // No `channels` list: like the booking page, use whatever the Paystack dashboard has enabled (card, M-Pesa).
       metadata,
     }),
   });

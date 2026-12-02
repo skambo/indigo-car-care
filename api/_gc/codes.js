@@ -4,7 +4,8 @@ import { randomBytes, randomInt } from 'node:crypto';
 const ALPHA = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
 const pick = n => Array.from({ length: n }, () => ALPHA[randomInt(ALPHA.length)]).join('');
 
-export const makeReference = () => 'IGC' + pick(10); // searchable as "IGC" in the Paystack dashboard
+// 17 symbols x log2(31) = 84 bits of randomness. The reference now unlocks the card (thanks page), so it must be unguessable.
+export const makeReference = () => 'IGC' + pick(17); // searchable as "IGC" in the Paystack dashboard
 export const makeCode = () => pick(4) + '-' + pick(4);
 export const makeToken = () => randomBytes(24).toString('base64url'); // 192 bits, 32 chars
 

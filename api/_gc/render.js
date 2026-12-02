@@ -1,18 +1,19 @@
-// One renderer for every use of the card: page, download, WhatsApp preview and (later) Joe's email.
+// One renderer for every use of the card: pages (preview), Download and Joe's email (full size JPEG).
 // Approved artwork on top, untouched. A black information panel is composed BELOW it on the same image.
 // Text is laid out by satori, which turns glyphs into vector paths, so no system fonts are needed on Vercel.
+// All panel text is at least 48px on the 1600px canvas and the redemption code is 84px.
 import satori from 'satori';
 import sharp from 'sharp';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { findSku, artOf, CLASSES, WORKSHOP_NOTE } from '../../gc/config.mjs';
+import { findSku, artOf, CLASSES } from '../../gc/config.mjs';
 import { DEFAULT_MESSAGE } from '../../gc/terms.mjs';
 import { longDate, clean } from './codes.js';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
-const W = 1600, PANEL_H = 700;
-const SILVER = '#D3D5D8', INK = '#EDEAE4', MUTED = '#8F8F8F', RULE = 'rgba(237,234,228,0.22)';
+export const W = 1600, MIN_TEXT = 48, CODE_SIZE = 84;
+const SILVER = '#D3D5D8', INK = '#EDEAE4', MUTED = '#9A9A9A', RULE = 'rgba(237,234,228,0.25)';
 
 let fonts;
 async function loadFonts() {
@@ -34,53 +35,63 @@ async function loadFonts() {
 
 const h = (type, style, ...children) => ({ type, props: { style: { display: 'flex', ...style }, children: children.flat().filter(c => c !== null && c !== undefined && c !== false) } });
 const txt = (style, s) => h('div', style, String(s));
-const label = s => txt({ fontFamily: 'DM Sans', fontWeight: 600, fontSize: 20, letterSpacing: 5, color: SILVER }, s.toUpperCase());
+const label = s => txt({ fontFamily: 'DM Sans', fontWeight: 600, fontSize: MIN_TEXT, letterSpacing: 6, color: SILVER }, s.toUpperCase());
 
-function tree(card) {
+/** Element tree for the panel. Exported so tests can check the text sizes. */
+export function tree(card) {
   const hit = findSku(card.sku);
   const cls = card.vehicle_class === 'ALL' ? null : CLASSES[card.vehicle_class];
   const name = clean(card.recipient_name, 60);
-  const nameSize = name.length <= 14 ? 104 : name.length <= 24 ? 84 : 64;
+  const nameSize = name.length <= 14 ? 132 : name.length <= 22 ? 108 : name.length <= 34 ? 88 : 72;
   const msg = clean(card.message, 280) || DEFAULT_MESSAGE;
-  const msgSize = msg.length > 200 ? 34 : msg.length > 110 ? 40 : 46;
-  const row = (l, v, size = 34, extra = {}) => h('div', { flexDirection: 'column', gap: 8, marginBottom: 30 }, label(l), txt({ fontFamily: 'DM Sans', fontSize: size, color: '#fff', lineHeight: 1.2, ...extra }, v));
+  const msgSize = msg.length > 140 ? MIN_TEXT : 56;
+  const block = (l, v, size = 58, extra = {}) => h('div', { flexDirection: 'column', gap: 6, marginBottom: 40 }, label(l), txt({ fontFamily: 'DM Sans', fontSize: size, color: '#fff', lineHeight: 1.15, ...extra }, v));
 
-  return h('div', { boxSizing: 'border-box', width: W, height: PANEL_H, backgroundColor: '#080808', flexDirection: 'column', padding: '48px 72px 0 72px' },
-    h('div', { height: 516, flexDirection: 'row', gap: 56 },
-      h('div', { flexDirection: 'column', width: 880 },
-        label('A gift for'),
-        txt({ fontFamily: 'Cormorant', fontWeight: 500, fontSize: nameSize, color: '#fff', lineHeight: 1.05, marginTop: 10 }, name),
-        h('div', { marginTop: 18, flexDirection: 'row', gap: 14, alignItems: 'baseline' },
-          txt({ fontFamily: 'DM Sans', fontSize: 24, color: MUTED }, 'From'),
-          txt({ fontFamily: 'Cormorant', fontSize: 44, color: INK }, clean(card.purchaser_name, 80))),
-        h('div', { marginTop: 34, paddingTop: 28, borderTop: `1px solid ${RULE}`, flexDirection: 'column' },
-          txt({ fontFamily: 'Cormorant', fontStyle: 'italic', fontSize: msgSize, color: INK, lineHeight: 1.3, maxHeight: 250, overflow: 'hidden' }, msg))),
-      h('div', { flexDirection: 'column', flex: 1, borderLeft: `1px solid ${RULE}`, paddingLeft: 48 },
-        row('Service', hit.product.name, 36),
-        cls ? row('Vehicle', cls) : null,
-        row('Redemption code', card.code, 62, { fontWeight: 600, letterSpacing: 6, color: SILVER }),
-        row('Valid until', longDate(card.expires_on)),
-        card.workshop_only ? h('div', { alignSelf: 'flex-start', border: `1px solid ${SILVER}`, padding: '8px 16px' },
-          txt({ fontFamily: 'DM Sans', fontWeight: 600, fontSize: 20, letterSpacing: 4, color: SILVER }, 'WORKSHOP ONLY')) : null,
-        card.workshop_only ? txt({ fontFamily: 'DM Sans', fontSize: 20, color: MUTED, marginTop: 10 }, WORKSHOP_NOTE.replace('Workshop only: ', '')) : null)),
-    h('div', { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTop: `1px solid ${RULE}`, height: 128, gap: 40 },
-      h('div', { flexDirection: 'column', gap: 6, flex: 1 },
-        txt({ fontFamily: 'DM Sans', fontSize: 23, color: INK }, 'To redeem: book on WhatsApp +254 112 657 174 and quote your code.'),
-        txt({ fontFamily: 'DM Sans', fontSize: 18, color: MUTED }, 'Subject to verification by Indigo at booking. Gift card terms: indigocarcare.com/gift-cards/terms')),
-      txt({ fontFamily: 'DM Sans', fontWeight: 600, fontSize: 20, letterSpacing: 3, color: SILVER, flexShrink: 0, width: 300, textAlign: 'right' }, 'INDIGO CAR CARE CLUB')),
+  return h('div', { boxSizing: 'border-box', width: W, backgroundColor: '#080808', flexDirection: 'column', padding: '72px 80px 64px 80px' },
+    label('A gift for'),
+    txt({ fontFamily: 'Cormorant', fontWeight: 500, fontSize: nameSize, color: '#fff', lineHeight: 1.05, marginTop: 8 }, name),
+    h('div', { marginTop: 20, flexDirection: 'row', gap: 20, alignItems: 'baseline' },
+      txt({ fontFamily: 'DM Sans', fontSize: MIN_TEXT, color: MUTED }, 'From'),
+      txt({ fontFamily: 'Cormorant', fontSize: 68, color: INK }, clean(card.purchaser_name, 80))),
+    h('div', { marginTop: 44, paddingTop: 40, borderTop: `2px solid ${RULE}`, marginBottom: 44 },
+      txt({ fontFamily: 'Cormorant', fontStyle: 'italic', fontSize: msgSize, color: INK, lineHeight: 1.25, maxHeight: 400, overflow: 'hidden' }, msg)),
+    h('div', { flexDirection: 'row', gap: 56, borderTop: `2px solid ${RULE}`, paddingTop: 48 },
+      h('div', { flexDirection: 'column', width: 660 },
+        block('Service', hit.product.name, 58),
+        cls ? block('Vehicle', cls) : null),
+      h('div', { flexDirection: 'column', flex: 1 },
+        block('Redemption code', card.code, CODE_SIZE, { fontWeight: 600, letterSpacing: 8, color: SILVER }),
+        block('Valid until', longDate(card.expires_on)))),
+    card.workshop_only ? h('div', { flexDirection: 'column', gap: 14, marginBottom: 40 },
+      h('div', { alignSelf: 'flex-start', border: `3px solid ${SILVER}`, padding: '10px 26px' }, txt({ fontFamily: 'DM Sans', fontWeight: 600, fontSize: MIN_TEXT, letterSpacing: 5, color: SILVER }, 'WORKSHOP ONLY')),
+      txt({ fontFamily: 'DM Sans', fontSize: MIN_TEXT, color: INK }, 'Industrial Area, Nairobi')) : null,
+    h('div', { flexDirection: 'column', gap: 14, borderTop: `2px solid ${RULE}`, paddingTop: 40 },
+      txt({ fontFamily: 'DM Sans', fontSize: MIN_TEXT, color: '#fff', lineHeight: 1.25 }, 'To redeem, book on WhatsApp +254 112 657 174 and quote your code.'),
+      txt({ fontFamily: 'DM Sans', fontSize: MIN_TEXT, color: MUTED, lineHeight: 1.25 }, 'Subject to verification by Indigo at booking.'),
+      txt({ fontFamily: 'DM Sans', fontSize: MIN_TEXT, color: MUTED, lineHeight: 1.25 }, 'Terms: indigocarcare.com/gift-cards/terms')),
   );
 }
 
-/** card: row from gc_cards (needs code, sku, vehicle_class, workshop_only, recipient_name, purchaser_name, message, expires_on). */
-export async function renderCard(card) {
+async function composeRaw(card) {
   const hit = findSku(card.sku);
   const art = artOf(hit.product, hit.variant);
   const master = await readFile(path.join(DIR, 'masters', art + '.webp'));
   const artMeta = await sharp(master).metadata();
-  const svg = await satori(tree(card), { width: W, height: PANEL_H, fonts: await loadFonts() });
+  const svg = await satori(tree(card), { width: W, fonts: await loadFonts() }); // height is measured from the layout
+  const panelH = Number(/<svg[^>]*\sheight="([\d.]+)"/.exec(svg)[1]);
   const panel = await sharp(Buffer.from(svg)).png().toBuffer();
   const artPng = await sharp(master).resize({ width: W }).png().toBuffer();
-  return sharp({ create: { width: W, height: artMeta.height + PANEL_H, channels: 3, background: '#080808' } })
+  return sharp({ create: { width: W, height: artMeta.height + Math.ceil(panelH), channels: 3, background: '#080808' } })
     .composite([{ input: artPng, top: 0, left: 0 }, { input: panel, top: artMeta.height, left: 0 }])
-    .png({ compressionLevel: 9 }).toBuffer();
+    .png({ compressionLevel: 1 }).toBuffer(); // lossless intermediate: encode and resize happen after composing
+}
+
+/** Preview for pages and link previews: about 1000px wide, well under 250 KB. */
+export async function renderPreview(card) {
+  return sharp(await composeRaw(card)).resize({ width: 1000 }).jpeg({ quality: 78, mozjpeg: true }).toBuffer();
+}
+
+/** Full size 1600px JPEG (quality 88) for Download and Joe's email attachment. */
+export async function renderFull(card) {
+  return sharp(await composeRaw(card)).jpeg({ quality: 88, mozjpeg: true }).toBuffer();
 }

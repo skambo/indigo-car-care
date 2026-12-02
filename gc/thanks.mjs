@@ -1,4 +1,5 @@
 import { WHATSAPP_NUMBER } from './config.mjs';
+import { lostHtml } from './lost.mjs';
 
 const root = document.getElementById('root');
 const qs = new URLSearchParams(location.search);
@@ -7,7 +8,7 @@ const wa = t => `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(t)}`
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 const say = (title, body, extra = '') => { root.innerHTML = `<p class="eyebrow">Indigo's Gift of Gloss</p><h1>${title}</h1><p class="lead">${body}</p>${extra}`; };
-const help = `<p class="actions"><a class="btn-line" href="${wa('Hi Indigo! I need help with my gift card payment' + (reference ? ' (ref ' + reference + ')' : '') + '.')}" target="_blank" rel="noopener">WhatsApp us</a><a class="btn-line" href="/gift-cards">Back to gift cards</a></p>`;
+const help = `${lostHtml()}<p class="actions"><a class="btn-line" href="${wa('Hi Indigo! I need help with my gift card payment' + (reference ? ' (ref ' + reference + ')' : '') + '.')}" target="_blank" rel="noopener">WhatsApp us</a><a class="btn-line" href="/gift-cards">Back to gift cards</a></p>`;
 
 async function run(attempt = 0) {
   if (!reference) return say('No payment found', 'Open this page from the link Paystack sends you after paying.', help);
@@ -35,7 +36,7 @@ async function showCard(token) {
   root.innerHTML = `
     <p class="eyebrow">Payment received</p>
     <h1>Your gift card for <em>${esc(info.recipient)}</em></h1>
-    <p class="lead">Keep this page, or save the card. You decide when to surprise them.</p>
+    <p class="lead">Keep this page, or download the card to print and share.</p>
     <img class="cardimg" src="${img}" alt="Gift card for ${esc(info.recipient)}: ${esc(info.service)}">
     <p class="expiry">Valid until <b>${esc(new Date(info.expiresOn + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }))}</b></p>
     <p class="verify">Subject to verification by Indigo at booking.</p>
@@ -51,7 +52,8 @@ async function showCard(token) {
       <li>We confirm the service, vehicle type and expiry, then agree a date.</li>
       ${info.workshopOnly ? '<li>This service is done at our Industrial Area workshop.</li>' : ''}</ol>
       <p><a class="btn-line" href="${book}" target="_blank" rel="noopener">Book on WhatsApp</a></p>
-      <p class="fine">Your payment reference: ${esc(reference)}. <a href="/gift-cards/terms">Gift Card Terms</a></p></div>`;
+      <p class="fine"><a href="/gift-cards/terms">Gift Card Terms</a></p></div>
+    ${lostHtml()}`;
   document.getElementById('copy').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(link); document.getElementById('hint').textContent = 'Link copied.'; }
     catch { document.getElementById('hint').textContent = link; }

@@ -2,6 +2,7 @@ import { query, tx } from './db.js';
 import * as paystack from './paystack.js';
 import { findSku, artOf, priceFor, festiveOpen, PROMO, EXPIRY_MONTHS, variantAvailable, CLASSES, CLOSED_MESSAGE } from '../../gc/config.mjs';
 import { TERMS_VERSION } from '../../gc/terms.mjs';
+import { ensureOwnerEmail } from './ownerEmail.js';
 import { makeReference, makeCode, makeToken, nairobiDate, addMonths, clean, normalisePhone } from './codes.js';
 
 export class UserError extends Error {
@@ -77,13 +78,16 @@ export function publicCard(c) {
  * Verify a payment with Paystack and issue the card exactly once.
  * Used by the thanks page (callback), the webhook, and later the retrieval page. Safe to call repeatedly.
  */
-export async function settle(reference) {
+export async function settle(reference, origin = 'https://indigocarcare.com') {
   const orders = await query(`SELECT * FROM gc_orders WHERE reference=$1`, [String(reference || '')]);
   const order = orders[0];
   if (!order) return { state: 'unknown' };
 
-  const existing = await query(`SELECT c.token FROM gc_cards c WHERE c.order_id=$1`, [order.id]);
-  if (existing[0]) return { state: 'issued', token: existing[0].token, orderId: order.id };
+  const existing = await query(`SELECT c.id, c.token FROM gc_cards c WHERE c.order_id=$1`, [order.id]);
+  if (existing[0]) {
+    await ensureOwnerEmail(existing[0].id, origin); // no-op if already sent; retries if an earlier attempt failed
+    return { state: 'issued', token: existing[0].token, orderId: order.id };
+  }
 
   let v;
   try { v = await paystack.verify(reference); }
@@ -98,7 +102,7 @@ export async function settle(reference) {
       await query(`UPDATE gc_orders SET payment_status='flagged' WHERE id=$1 AND payment_status<>'paid'`, [order.id]);
       return { state: 'problem' };
     }
-    return issue(order, d);
+    return issue(order, d, origin);
   }
   if (['failed', 'reversed'].includes(d.status)) {
     await query(`UPDATE gc_orders SET payment_status='failed' WHERE id=$1 AND payment_status<>'paid'`, [order.id]);
@@ -108,7 +112,7 @@ export async function settle(reference) {
   return { state: 'pending' }; // ongoing, pending, processing, queued
 }
 
-async function issue(order, d) {
+async function issue(order, d, origin) {
   const hit = findSku(order.sku);
   if (!hit) throw new Error('Unknown SKU on order ' + order.reference);
   const paidAt = d.paid_at ? new Date(d.paid_at) : new Date();
@@ -134,7 +138,8 @@ async function issue(order, d) {
       throw e;
     }
   }
-  const rows = await query(`SELECT c.token FROM gc_cards c WHERE c.order_id=$1`, [order.id]);
+  const rows = await query(`SELECT c.id, c.token FROM gc_cards c WHERE c.order_id=$1`, [order.id]);
+  await ensureOwnerEmail(rows[0].id, origin); // awaited: a serverless function may be frozen once the response is sent
   return { state: 'issued', token: rows[0].token, orderId: order.id };
 }
 

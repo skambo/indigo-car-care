@@ -1,9 +1,11 @@
 // Builds web and master versions of the approved gift card artwork.
 // Originals in artwork-originals/ are read only and never modified.
 //   images/gift-cards/<slug>-640.webp, <slug>-1200.webp   (public, storefront)
+//   api/_gc/masters/<slug>.webp
+// Optional: artwork-retouched/<slug>.png replaces the original as the source (originals are never modified).
 //   api/_gc/masters/<slug>.webp                           (1600 wide, used by the card renderer)
 import sharp from 'sharp';
-import { readdir, stat } from 'node:fs/promises';
+import { readdir, stat, access } from 'node:fs/promises';
 import path from 'node:path';
 
 const SRC = 'artwork-originals';
@@ -12,7 +14,12 @@ const MASTER = 'api/_gc/masters';
 
 for (const file of (await readdir(SRC)).filter(f => f.endsWith('.jpg')).sort()) {
   const slug = path.basename(file, '.jpg');
-  const input = path.join(SRC, file);
+  // A clean (QR-free) version dropped into artwork-retouched/<slug>.png or .jpg is used instead of the original.
+  let input = path.join(SRC, file);
+  for (const ext of ['png', 'jpg']) {
+    const alt = path.join('artwork-retouched', `${slug}.${ext}`);
+    if (await access(alt).then(() => true, () => false)) { input = alt; console.log('using retouched', alt); break; }
+  }
   for (const w of [640, 1200]) {
     const out = path.join(WEB, `${slug}-${w}.webp`);
     await sharp(input).resize({ width: w, withoutEnlargement: true }).webp({ quality: 80, effort: 6 }).toFile(out);

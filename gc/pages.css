@@ -38,3 +38,22 @@ button.btn-line { background: none; }
 .steps { text-align: left; max-width: 34rem; margin: 2rem auto 0; padding-top: 1.4rem; border-top: 1px solid var(--rule); color: rgba(237,234,228,0.75); font-size: 0.9rem; line-height: 1.7; }
 .steps ol { padding-left: 1.2rem; } .steps b { color: #fff; font-weight: 500; }
 .hint { font-size: 0.8rem; color: var(--muted); min-height: 1.2rem; margin-top: 0.4rem; }
+
+/* Lost your gift card? */
+.lost { margin: 1.4rem auto 0; max-width: 22rem; font-size: 0.82rem; color: var(--muted); text-align: center; }
+.lost summary { cursor: pointer; list-style: none; display: inline-block; color: var(--silver); text-decoration: underline; text-underline-offset: 3px; padding: 0.6rem 0.4rem; min-height: 44px; }
+.lost summary::-webkit-details-marker { display: none; }
+.lost-menu { display: flex; flex-direction: column; gap: 0.6rem; border-top: 1px solid var(--rule); margin-top: 0.4rem; padding-top: 0.9rem; }
+.lost-menu a { border: 1px solid var(--rule-strong); color: var(--ink); text-decoration: none; padding: 0.8rem; min-height: 46px; font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; }
+.lost-menu a:hover { border-color: var(--silver); }
+/* Terms page */
+.termspage { max-width: 760px; padding-top: 6.5rem; }
+.termspage h1 { font-family: var(--serif); font-weight: 500; font-size: clamp(2.4rem, 9vw, 3.8rem); color: #fff; line-height: 1.05; margin: 0.2rem 0 0.4rem; }
+.termspage .ver { font-family: var(--mono); font-size: 0.68rem; letter-spacing: 0.16em; color: var(--muted); margin-bottom: 2rem; }
+.termspage .keyterms { margin-bottom: 2.4rem; padding: 1.1rem 0; }
+.termspage h2 { font-family: var(--mono); font-weight: 500; font-size: 0.66rem; letter-spacing: 0.24em; text-transform: uppercase; color: var(--silver); margin: 2.4rem 0 1rem; padding-bottom: 0.6rem; border-bottom: 1px solid var(--rule); }
+.termspage ol { list-style: none; counter-reset: t; } .termspage ol li { counter-increment: t; display: grid; grid-template-columns: 2rem 1fr; gap: 0.6rem; padding: 0.7rem 0; font-size: 0.93rem; line-height: 1.8; color: rgba(237,234,228,0.82); font-weight: 300; }
+.termspage ol li::before { content: counter(t); font-family: var(--serif); font-size: 1.25rem; color: var(--silver); line-height: 1.5; }
+.termspage .back { margin-top: 3rem; text-align: center; }
+.termspage .contact { font-size: 0.9rem; line-height: 1.9; color: rgba(237,234,228,0.82); font-weight: 300; }
+.termspage .contact a { color: var(--silver); }

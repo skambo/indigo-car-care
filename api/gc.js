@@ -3,10 +3,10 @@
 //   GET  ?a=settle     thanks page callback: verify with Paystack, issue exactly once
 //   POST ?a=webhook    Paystack webhook (signature checked, gift card events only)
 //   GET  ?a=card       public JSON for a card
-//   GET  ?a=img        the personalised card PNG (add &dl=1 to download)
+//   GET  ?a=img        the personalised card: ~1000px preview JPEG (add &dl=1 for the full 1600px JPEG download)
 //   GET  ?a=page       /gift/TOKEN, the secure personalised gift page
 import { createCheckout, settle, cardByToken, publicCard, UserError } from './_gc/service.js';
-import { renderCard } from './_gc/render.js';
+import { renderPreview, renderFull } from './_gc/render.js';
 import { validSignature } from './_gc/paystack.js';
 import { CLASSES, WHATSAPP_NUMBER } from '../gc/config.mjs';
 import { nairobiDate, longDate } from './_gc/codes.js';
@@ -42,7 +42,7 @@ export default async function handler(req, res) {
     }
 
     if (a === 'settle' && req.method === 'GET') {
-      const r = await settle(url.searchParams.get('reference'));
+      const r = await settle(url.searchParams.get('reference'), originOf(req));
       const card = r.state === 'issued' ? { token: r.token } : {};
       return json(res, 200, { state: r.state, ...card });
     }
@@ -54,7 +54,7 @@ export default async function handler(req, res) {
       const d = ev?.data || {};
       // Route by type: booking deposits and anything else are acknowledged and left alone.
       if (ev.event === 'charge.success' && d.metadata?.type === 'gift_card' && String(d.reference || '').startsWith('IGC')) {
-        await settle(d.reference); // verifies with Paystack itself; a throw returns 500 so Paystack retries
+        await settle(d.reference, originOf(req)); // verifies with Paystack itself; a throw returns 500 so Paystack retries
       }
       return res.status(200).end('ok');
     }
@@ -67,11 +67,12 @@ export default async function handler(req, res) {
       }
       if (a === 'card') return json(res, 200, publicCard(card));
       if (a === 'img') {
-        const png = await renderCard(card);
-        res.setHeader('Content-Type', 'image/png');
+        const full = !!url.searchParams.get('dl');
+        const jpg = full ? await renderFull(card) : await renderPreview(card); // preview ~1000px for pages, full 1600px for Download
+        res.setHeader('Content-Type', 'image/jpeg');
         res.setHeader('Cache-Control', 'public, max-age=86400');
-        if (url.searchParams.get('dl')) res.setHeader('Content-Disposition', `attachment; filename="Indigo-Gift-Card-${card.code}.png"`);
-        return res.status(200).end(png);
+        if (full) res.setHeader('Content-Disposition', `attachment; filename="Indigo-Gift-Card-${card.code}.jpg"`);
+        return res.status(200).end(jpg);
       }
       return giftPage(res, card, originOf(req));
     }

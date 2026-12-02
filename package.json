@@ -6,7 +6,9 @@
     "gc:artwork": "node scripts/build-gift-artwork.mjs",
     "gc:check-prices": "node scripts/check-gift-prices.mjs",
     "gc:migrate": "node scripts/gc-migrate.mjs",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "gc:test:live": "node scripts/gc-live-test.mjs",
+    "gc:test-email": "node scripts/gc-send-test-email.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.2",

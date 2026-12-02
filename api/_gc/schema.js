@@ -45,8 +45,11 @@ export const SCHEMA = [
     message             text,
     purchase_date       date NOT NULL,
     expires_at          date NOT NULL,
+    owner_email_claimed_at timestamptz,
     owner_email_sent_at timestamptz,
     owner_email_error   text,
     created_at          timestamptz NOT NULL DEFAULT now()
   )`,
+  // Safe on a database created by an earlier run of this script.
+  `ALTER TABLE gc_cards ADD COLUMN IF NOT EXISTS owner_email_claimed_at timestamptz`,
 ];
