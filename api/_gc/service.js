@@ -9,7 +9,9 @@ export class UserError extends Error {
   constructor(message, status = 400, code = 'bad_request') { super(message); this.status = status; this.code = code; }
 }
 
-const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/;
+// Standard shape only: no spaces, no double dots, labels start and end with a letter or digit, letters-only ending. Stricter than before so Paystack does not reject what we accepted.
+const EMAIL_RE = /^[A-Za-z0-9._%+'-]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/;
+const BAD_EMAIL = 'Please check your email address.';
 
 /** Validate the form, lock the price on the SERVER, store the order, start Paystack. The browser sends no price. */
 export async function createCheckout(input, origin, now = new Date()) {
@@ -23,7 +25,7 @@ export async function createCheckout(input, origin, now = new Date()) {
   const email = String(input.email ?? '').trim().toLowerCase();
   const phone = normalisePhone(input.phone);
   if (purchaserName.length < 2) throw new UserError('Please enter your full name.');
-  if (!EMAIL_RE.test(email) || email.length > 120) throw new UserError('Please enter a valid email address.');
+  if (!EMAIL_RE.test(email) || email.length > 120) throw new UserError(BAD_EMAIL);
   if (!phone) throw new UserError('Please enter a valid Kenyan phone number, for example 0712 345 678.');
   if (recipientName.length < 1) throw new UserError("Please enter the recipient's name.");
   if (input.acceptTerms !== true || input.termsVersion !== TERMS_VERSION) throw new UserError('Please accept the Gift Card Terms to continue.');
@@ -58,6 +60,7 @@ export async function createCheckout(input, origin, now = new Date()) {
   } catch (e) {
     await query(`UPDATE gc_orders SET payment_status='init_failed' WHERE reference=$1`, [reference]);
     console.error('[gift-cards] initialize failed', e.message);
+    if (/email/i.test(e.message)) throw new UserError(BAD_EMAIL, 400, 'bad_email'); // Paystack rejected the address itself
     throw new UserError('We could not start the payment. Please try again in a moment.', 502, 'paystack_unavailable');
   }
 }

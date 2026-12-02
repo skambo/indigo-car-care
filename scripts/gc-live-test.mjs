@@ -50,7 +50,7 @@ try {
     await check('Part B: one real Paystack TEST payment, 20 parallel verifications give exactly one card', async () => {
       delete process.env.PAYSTACK_API_BASE; // talk to the real Paystack test API
       const { createCheckout, settle } = await import('../api/_gc/service.js');
-      const { reference, url } = await createCheckout(good('paystack'), 'https://example.com');
+      const { reference, url } = await createCheckout({ ...good('paystack'), email: 'giftcard.test@example.com' }, 'https://example.com');
       refs.push(reference);
       console.log('\n  Open this URL and pay with a Paystack TEST card (shown on the Paystack page):\n  ' + url + '\n  Waiting up to 10 minutes...');
       let state = 'pending';

@@ -12,7 +12,8 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/jav
 export const TEST_SECRET = 'sk_test_localdevelopmentkey1234567890';
 
 // realDb: use the real Neon database from DATABASE_URL instead of the in-memory one (see scripts/gc-live-test.mjs).
-export async function start({ port = 3000, mockPort = 3101, realDb = false } = {}) {
+// real: keep the real Paystack TEST key and real Resend from the environment (use: node --env-file=.env.local scripts/gc-dev.mjs --real).
+export async function start({ port = 3000, mockPort = 3101, realDb = false, real = false } = {}) {
   let pg = null;
   if (!realDb) {
     const { PGlite } = await import('@electric-sql/pglite');
@@ -22,11 +23,13 @@ export async function start({ port = 3000, mockPort = 3101, realDb = false } = {
       tx: async stmts => pg.transaction(async t => { const out = []; for (const [text, p] of stmts) out.push((await t.query(text, p)).rows); return out; }),
     };
   }
-  process.env.PAYSTACK_SECRET_KEY = realDb ? (process.env.PAYSTACK_SECRET_KEY || TEST_SECRET) : TEST_SECRET;
-  process.env.PAYSTACK_API_BASE = `http://localhost:${mockPort}`;
-  process.env.RESEND_API_KEY = 're_fake_local_key';
-  process.env.RESEND_API_BASE = `http://localhost:${mockPort}`;
-  process.env.RESEND_FROM_ADDRESS = 'gifts@example.test';
+  if (!real) {
+    process.env.PAYSTACK_SECRET_KEY = realDb ? (process.env.PAYSTACK_SECRET_KEY || TEST_SECRET) : TEST_SECRET;
+    process.env.PAYSTACK_API_BASE = `http://localhost:${mockPort}`;
+    process.env.RESEND_API_KEY = 're_fake_local_key';
+    process.env.RESEND_API_BASE = `http://localhost:${mockPort}`;
+    process.env.RESEND_FROM_ADDRESS = 'gifts@example.test';
+  }
   const { SCHEMA } = await import('../api/_gc/schema.js');
   const { query: dbq } = await import('../api/_gc/db.js');
   for (const s of SCHEMA) await dbq(s);
@@ -109,6 +112,15 @@ export async function start({ port = 3000, mockPort = 3101, realDb = false } = {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const s = await start();
-  console.log(`Gift cards preview: ${s.base}/gift-cards  (fake Paystack on :${s.mockPort}, in-memory database)`);
+  const real = process.argv.includes('--real');
+  if (real) {
+    if (!/^sk_test_[A-Za-z0-9]{10,}$/.test(process.env.PAYSTACK_SECRET_KEY || '')) { console.error('--real needs PAYSTACK_SECRET_KEY=sk_test_... in .env.local'); process.exit(2); }
+    if (!(process.env.DATABASE_URL || process.env.POSTGRES_URL)) { console.error('--real needs DATABASE_URL in .env.local'); process.exit(2); }
+    if (!process.env.RESEND_API_KEY) { console.error('--real needs RESEND_API_KEY in .env.local'); process.exit(2); }
+    console.log('Database host:', new URL(process.env.DATABASE_URL || process.env.POSTGRES_URL).host);
+  }
+  const s = await start({ real, realDb: real });
+  console.log(real
+    ? `Gift cards (REAL Paystack test mode, real Neon, real Resend): ${s.base}/gift-cards\nJoe's [TEST] email WILL be sent for real to the owner address.`
+    : `Gift cards preview: ${s.base}/gift-cards  (fake Paystack on :${s.mockPort}, in-memory database)`);
 }
