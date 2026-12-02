@@ -111,7 +111,7 @@ function giftPage(res, card, origin) {
     <a class="btn-red" href="${esc(book)}" target="_blank" rel="noopener">Book on WhatsApp</a>
     <a class="btn-line" href="${esc(img)}&dl=1">Download card</a>
   </div>
-  <p class="fine">To use this card, message us on WhatsApp at +254 112 657 174 and quote your redemption code. <a href="/gift-cards/terms">Gift Card Terms</a></p>
+  <p class="fine">To use this card, message us on WhatsApp at +254 112 657 174 and quote your redemption code. <a href="${card.type === 'cash' ? '/gift-cards/cash-terms">Cash Voucher Terms' : '/gift-cards/terms">Gift Card Terms'}</a></p>
 </main>`;
   res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').setHeader('Cache-Control', 'private, no-cache')
     .setHeader('Referrer-Policy', 'no-referrer').end(shell(null, head, body));

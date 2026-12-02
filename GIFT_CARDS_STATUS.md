@@ -1,7 +1,7 @@
 # Gift cards: status
 
 Branch `gift-cards`, local only (not pushed, not merged). Stages A, B and C are built, plus plaques, guards and livemode. All items below were checked on disk and by tests.
-**Terms wording, the default festive message and the six month expiry are DRAFT, pending Joe.**
+**Terms wording, the default festive message and the six month expiry are DRAFT, pending Joe. The cash voucher terms (CV-TERMS-2026-12-v1), the twelve month cash voucher expiry and the cash voucher default message are also DRAFT, pending Joe's approval.**
 
 ## QR boxes: done with plaques
 Every "Scan to book" box (the real QR codes on Signature Spa and Cabin Refresh, the empty boxes on Aero-Clean and Undercarriage) is covered by a plaque reading "Book on WhatsApp" and +254 112 657 174, silver on black with the red frame, 8px larger than the box on every side. `scripts/build-qr-plaques.mjs` writes `artwork-retouched/<slug>.png` from the untouched `artwork-originals/`, and `npm run gc:artwork` bakes it into the web versions and masters. Re-run both if the artwork changes. The number is small on the plaque (about 14px on the 1600px canvas) because the box is small.
@@ -20,6 +20,13 @@ Server side initialise and verify use `PAYSTACK_SECRET_KEY` (env var only; `.env
 `livemode` (boolean, default false) is on `gc_orders` and `gc_cards`, set from the key prefix when the order is created and copied to the card. An order made in one mode cannot be settled in the other. Test-mode sales email Joe with subject "[TEST] ..." and a red banner.
 `npm run gc:purge-test` lists every test row (and the live rows it keeps), then asks you to type DELETE. `-- --dry-run` lists only. Live rows are never touched.
 Webhook URL (backup only, the thanks page callback is the main path): `https://indigocarcare.com/api/gc?a=webhook` (the apex is canonical: www redirects to it, and Paystack does not follow redirects on webhooks). Paystack allows one URL per mode.
+
+## Joe's guide: cash vouchers (add to the steps below)
+1. A cash voucher sale arrives as an email with the subject "New cash voucher sale: KES AMOUNT for RECIPIENT" and the voucher attached. The register row has the same 11 columns: Service is "Cash voucher", Vehicle class is "All", Amount paid is the face value. Paste it into the register.
+2. The email says the balance is tracked by hand. The database never knows what was spent. Keep a Balance column next to the row: start at the face value.
+3. When a guest quotes the code, find the row, check the expiry and the balance, and tell them the balance. Cryogenic services only at Industrial Area.
+4. After each visit subtract what was used from the Balance and note the date. A voucher can be used over more than one visit until the balance is zero. No discount applies and it is never refunded or paid out in cash.
+5. Recovery, reconciliation and late payment work exactly as in the gift card steps below (cash vouchers have the same IGC references, and the thanks link recovers them too).
 
 ## Joe's guide (replaces the earlier steps 5 and 6)
 1. A sale arrives as an email: subject "New gift card sale: SERVICE for RECIPIENT", the card attached, all details, a WhatsApp the purchaser link, and a register row. Paste the row into the sheet (11 columns A to K, tab separated).
@@ -47,8 +54,13 @@ Step 5 above (thanks link instead of find page). The register row's amount is th
 | (no design) | Headlight 5,000; PowerCore 49,900 | | disabled |
 All printed prices match. Footer on every design: "10% valid through Dec 31st. Card Expires 6 months from purchase" (offer date plus expiry, no contradiction).
 
+## Cash vouchers (added, not live until Joe approves)
+Four designs from Joe, one per amount: `cash-5000` KSh 5,000, `cash-15000` KSh 15,000, `cash-20000` KSh 20,000, `cash-50000` KSh 50,000 (SKU `CASH_VOUCHER_<amount>_ALL`, order and card `type` = `cash`). They sit in a separate "Cash Vouchers" section below the service gift cards. Sold at exactly face value: no vehicle class, no 10% discount, amount paid = face value. They are not subject to the 31 December festive closing (the artwork prints no sale date; it prints "Valid for 12 months from date of purchase"). Expiry is 12 calendar months from purchase, held in one constant, `CASH_EXPIRY_MONTHS` in `gc/config.mjs`. The same artwork steps were used: "Scan to book" boxes covered by the WhatsApp plaque (`scripts/build-qr-plaques.mjs`), then `npm run gc:artwork`. The voucher image shows the amount in the panel. Terms are at `/gift-cards/cash-terms`, version **CV-TERMS-2026-12-v1**, stored on every cash order; the checkout tick box links there.
+**Cash voucher wording is DRAFT, pending Joe's approval:** the ten clauses and four key terms in `gc/terms.mjs` (`CASH_TERMS`, `CASH_KEY_TERMS`), the default message on the image (`CASH_DEFAULT_MESSAGE`), and the twelve month expiry.
+Artwork notes for Joe: three of the four files are only 826px wide (the 5,000 one is 1536px), so they are enlarged to 1600px on the card and look slightly softer; higher resolution files would fix that. Every design shows a banknote style background with a portrait, "Central Bank of Kenya" text and a "1000" note, which could be read as a KSh 1,000 amount or as imitating a banknote: Joe to decide. The wording "redeemable for any service" is true, but cryogenic services are at the Industrial Area workshop only (stated in the terms).
+
 ## For Joe to confirm
-Ceramic Coating fixed prices. Terms wording, especially clauses 4, 5 and 6 (and the three service-time clauses reused from terms.html). Default festive message. Six calendar month expiry. Sovereign Spa and cryo services as one price for any vehicle.
+Ceramic Coating fixed prices. Terms wording, especially clauses 4, 5 and 6 (and the three service-time clauses reused from terms.html). Default festive message. Six calendar month expiry. Cash voucher terms, twelve month cash voucher expiry and cash voucher default message (see above). Sovereign Spa and cryo services as one price for any vehicle.
 
 ## Launch checklist
 See the reply that came with this change, or `LAUNCH_CHECKLIST.md`.
@@ -60,6 +72,6 @@ See the reply that came with this change, or `LAUNCH_CHECKLIST.md`.
 4. Part B, `npm run gc:test:live -- --paystack`, starts a real Paystack TEST payment: open the printed URL, pay with a test card, and it checks 20 parallel verifications give one card. Not run by me.
 Not yet proved: Part A and B on real Neon/Paystack. I ran Part A's script logic against the in-memory database only.
 
-## Tests (`npm test`, 30 pass, in-memory Postgres + fake Paystack + fake Resend)
-Prices and printed match; deadline boundary; ceramic/headlight/PowerCore disabled; expiry maths; phone and code rules; malformed key; server price and minor units; tampering (amount, currency); failed/cancelled/pending/unknown; duplicate and parallel callbacks and webhooks give one card; paid-late flag and locked price; webhook signature and booking events ignored; no data leaks on gift/thanks; image sizes; text sizes; Joe's email (recipient, subject, attachment identical to Download, details, 11 column row, WhatsApp link, no admin link, failure recorded and retried, no duplicate); callback alone issues and emails; booking email regression.
+## Tests (`npm test`, 36 pass, in-memory Postgres + fake Paystack + fake Resend)
+Prices and printed match; deadline boundary; ceramic/headlight/PowerCore disabled; expiry maths; phone and code rules; malformed key; server price and minor units; tampering (amount, currency); failed/cancelled/pending/unknown; duplicate and parallel callbacks and webhooks give one card; paid-late flag and locked price; webhook signature and booking events ignored; no data leaks on gift/thanks; image sizes; text sizes; Joe's email (recipient, subject, attachment identical to Download, details, 11 column row, WhatsApp link, no admin link, failure recorded and retried, no duplicate); callback alone issues and emails; booking email regression. Cash vouchers: no discount at face value, on sale after 31 Dec, 12 month expiry, one voucher per payment, terms version CV-TERMS-2026-12-v1 (and the wrong version refused), image shows the amount at 48px or more, Joe's cash voucher email and register row.
 Browser checks (390px and 1280px): no horizontal overflow on storefront, terms, thanks, home, products, careers, blog; deep link highlights its card; full purchase flow works end to end locally.

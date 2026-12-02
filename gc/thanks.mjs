@@ -52,7 +52,7 @@ async function showCard(token) {
       <li>We confirm the service, vehicle type and expiry, then agree a date.</li>
       ${info.workshopOnly ? '<li>This service is done at our Industrial Area workshop.</li>' : ''}</ol>
       <p><a class="btn-line" href="${book}" target="_blank" rel="noopener">Book on WhatsApp</a></p>
-      <p class="fine"><a href="/gift-cards/terms">Gift Card Terms</a></p></div>
+      <p class="fine"><a href="${info.type === 'cash' ? '/gift-cards/cash-terms' : '/gift-cards/terms'}">${info.type === 'cash' ? 'Cash Voucher Terms' : 'Gift Card Terms'}</a></p></div>
     ${lostHtml()}`;
   document.getElementById('copy').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(link); document.getElementById('hint').textContent = 'Link copied.'; }

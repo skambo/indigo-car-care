@@ -317,3 +317,82 @@ test('migration is idempotent and adds livemode with default false (existing row
   const cols = (await S.pg.query("SELECT table_name, column_default, is_nullable FROM information_schema.columns WHERE column_name='livemode' ORDER BY 1")).rows;
   assert.deepEqual(cols.map(c => [c.table_name, c.column_default, c.is_nullable]), [['gc_cards', 'false', 'NO'], ['gc_orders', 'false', 'NO']]);
 });
+
+// ── Cash vouchers ──
+import { CASH_PRODUCTS, CASH_EXPIRY_MONTHS } from '../gc/config.mjs';
+import { CASH_TERMS_VERSION, CASH_TERMS, CASH_KEY_TERMS } from '../gc/terms.mjs';
+const cash = (face = 15000, o = {}) => good({ sku: `CASH_VOUCHER_${face}_ALL`, termsVersion: CASH_TERMS_VERSION, ...o });
+const buyCash = async (face, o) => { const r = await post(cash(face, o)); assert.equal(r.status, 200, await r.clone().text()); return (await r.json()).reference; };
+
+test('cash vouchers: four designs at the printed face values, sold at exactly face value with no discount', async () => {
+  assert.deepEqual(CASH_PRODUCTS.map(p => p.face), [5000, 15000, 20000, 50000]);
+  for (const p of CASH_PRODUCTS) assert.equal(variantAvailable(p, p.variants[0]), true);
+  for (const face of [5000, 15000, 20000, 50000]) {
+    const ref = await buyCash(face, { price: 1, amount: 100 }); // a browser price is ignored
+    const t = S.txns.get(ref), o = await orderOf(ref);
+    assert.equal(t.amount, face * 100); assert.equal(t.currency, 'KES'); assert.equal(t.metadata.card_type, 'cash'); assert.equal(t.metadata.type, 'gift_card');
+    assert.equal(o.type, 'cash'); assert.equal(o.original_price, face); assert.equal(o.discount, 0); assert.equal(o.amount_due, face);
+  }
+  assert.ok(!allSkus().some(x => x.sku.startsWith('CASH_'))); // the festive price list never includes them
+});
+test('cash vouchers stay on sale after the festive deadline; service gift cards do not', async () => {
+  const late = new Date('2027-03-01T10:00:00+03:00');
+  const r = await createCheckout(cash(20000), 'http://x', late); assert.match(r.reference, /^IGC/);
+  assert.equal((await orderOf(r.reference)).amount_due, 20000);
+  await assert.rejects(() => createCheckout(good(), 'http://x', late), e => e.status === 410);
+});
+test('cash vouchers: expiry is twelve calendar months from purchase, never flagged as paid after the festive deadline', async () => {
+  assert.equal(CASH_EXPIRY_MONTHS, 12);
+  const ref = await buyCash(5000); pay(ref, { paid_at: '2027-02-28T10:00:00+03:00' });
+  assert.equal((await settle(ref)).state, 'issued');
+  const c = (await S.pg.query(`SELECT *, to_char(purchase_date,'YYYY-MM-DD') AS pd, to_char(expires_at,'YYYY-MM-DD') AS ex FROM gc_cards WHERE paystack_reference=$1`, [ref])).rows[0];
+  assert.equal(c.type, 'cash'); assert.equal(c.vehicle_class, 'ALL'); assert.equal(c.workshop_only, false); assert.equal(c.pd, '2027-02-28'); assert.equal(c.ex, addMonths('2027-02-28', 12)); assert.equal(c.ex, '2028-02-28');
+  const o = await orderOf(ref); assert.equal(o.amount_paid, 5000); assert.equal(o.paid_after_promo_deadline, false);
+  assert.equal(addMonths('2026-12-31', CASH_EXPIRY_MONTHS), '2027-12-31'); assert.equal(addMonths('2027-02-28', 12), '2028-02-28'); assert.equal(addMonths('2028-02-29', 12), '2029-02-28');
+});
+test('cash vouchers: exactly one voucher per payment, even with repeated and parallel callbacks and webhooks', async () => {
+  const ref = await buyCash(50000); pay(ref);
+  const raw = JSON.stringify({ event: 'charge.success', data: { reference: ref, metadata: { type: 'gift_card' } } });
+  const hook = () => fetch(`${S.base}/api/gc?a=webhook`, { method: 'POST', body: raw, headers: { 'x-paystack-signature': S.sign(raw) } });
+  await Promise.all([settle(ref), settle(ref), hook(), hook(), settle(ref), settle(ref)]);
+  assert.equal((await cards()).filter(c => c.paystack_reference === ref).length, 1);
+  const bad = await buyCash(15000); pay(bad, { paidAmount: 1500000 - 1 }); // short payment is never issued
+  assert.equal((await settle(bad)).state, 'problem'); assert.equal((await cards()).filter(c => c.paystack_reference === bad).length, 0);
+});
+test('cash vouchers: terms version CV-TERMS-2026-12-v1 is recorded on every order and the gift card version is refused', async () => {
+  assert.equal(CASH_TERMS_VERSION, 'CV-TERMS-2026-12-v1');
+  const ref = await buyCash(15000); assert.equal((await orderOf(ref)).terms_version, 'CV-TERMS-2026-12-v1'); assert.ok((await orderOf(ref)).terms_accepted_at);
+  assert.equal((await post(cash(15000, { termsVersion: TERMS_VERSION }))).status, 400); // the service terms do not cover a voucher
+  assert.equal((await post(good({ termsVersion: CASH_TERMS_VERSION }))).status, 400); // and the reverse
+  assert.equal((await post(cash(15000, { acceptTerms: false }))).status, 400);
+  assert.equal((await post(good({ sku: 'CASH_VOUCHER_999_ALL', termsVersion: CASH_TERMS_VERSION }))).status, 400);
+  assert.equal(CASH_TERMS.length, 10); assert.equal(CASH_KEY_TERMS.length, 4);
+  const page = await fetch(`${S.base}/gift-cards/cash-terms`); assert.equal(page.status, 200);
+  const html = await page.text(); assert.match(html, /data-kind="cash"/);
+  const js = await (await fetch(`${S.base}/gc/storefront.mjs`)).text(); assert.match(js, /\/gift-cards\/cash-terms/);
+  for (const re of [/face value/, /12 months/, /not refundable|Not refundable/i, /Industrial Area/, /No discount/, /altered/, /more than one visit/, /someone else/]) assert.ok(CASH_TERMS.some(t => re.test(t)), String(re));
+});
+test("cash vouchers: the image shows the amount, text is 48px or more, Joe's email says cash voucher with the same 11 column row", async () => {
+  S.emails.length = 0;
+  const ref = await buyCash(20000, { purchaserName: 'Sandra Kambo', recipientName: 'Wanjiru' }); pay(ref);
+  const { token } = await settle(ref, 'http://localhost:3211');
+  const card = { ...(await cards()).find(c => c.paystack_reference === ref) }; card.expires_on = new Date(card.expires_at).toISOString().slice(0, 10);
+  const { tree, renderPreview, renderFull } = await import('../api/_gc/render.js');
+  const seen = []; (function walk(n) { if (n?.props) { if (typeof n.props.style.fontSize === 'number') seen.push([n.props.style.fontSize, [].concat(n.props.children).join('')]); [].concat(n.props.children).forEach(walk); } })(tree(card));
+  assert.ok(seen.some(([, c]) => c === 'KSh 20,000'), 'amount missing from the panel'); assert.ok(seen.some(([, c]) => c === 'Cash voucher')); assert.ok(seen.some(([, c]) => c === 'Terms: indigocarcare.com/gift-cards/cash-terms'));
+  for (const [sz, c] of seen) assert.ok(sz >= 48, `text under 48px: ${sz} ${c}`);
+  assert.equal((await sharp(await renderPreview(card)).metadata()).width, 1000); assert.equal((await sharp(await renderFull(card)).metadata()).width, 1600);
+  const m = S.emails[0]; assert.equal(S.emails.length, 1);
+  assert.equal(m.subject, '[TEST] New cash voucher sale: KES 20,000 for Wanjiru');
+  assert.match(m.text, /tracked by hand in the register/); assert.match(m.html, /tracked by hand in the register/);
+  const cols = m.text.split('\n').find(l => l.startsWith(card.code + '\t')).split('\t');
+  assert.equal(cols.length, 11); assert.deepEqual([cols[3], cols[4], cols[9], cols[10]], ['Cash voucher', 'All', '20000', ref]);
+  const att = Buffer.from(m.attachments[0].content, 'base64'); const dl = Buffer.from(await (await fetch(`${S.base}/api/gc?a=img&token=${token}&dl=1`)).arrayBuffer());
+  assert.ok(att.equals(dl)); assert.equal(m.attachments[0].filename, `Indigo-Cash-Voucher-${card.code}.jpg`);
+  for (const face of [5000, 15000, 50000]) { // every design renders, whatever its source size
+    const r2 = await buyCash(face); pay(r2); const t2 = (await settle(r2)).token;
+    const pb = Buffer.from(await (await fetch(`${S.base}/api/gc?a=img&token=${t2}`)).arrayBuffer()); assert.ok(pb.length < 250 * 1024, `${face} preview ${pb.length}`);
+    await sharp(pb).toFile(`${process.env.GC_SHOTS || '/tmp'}/gc-CASH_${face}.jpg`).catch(() => {});
+  }
+  await sharp(await renderPreview(card)).toFile(`${process.env.GC_SHOTS || '/tmp'}/gc-CASH_20000.jpg`).catch(() => {});
+});

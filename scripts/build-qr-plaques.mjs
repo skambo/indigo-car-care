@@ -14,6 +14,12 @@ const BOXES = {
   'cabin-refresh':            [55, 492, 268, 692],
   'aero-clean-engine':        [40, 534, 238, 706],
   'undercarriage-deep-blast': [42, 533, 242, 708],
+  // Cash vouchers. These are not 1600px: cash-5000 is 1536px wide, the other three are 826px wide.
+  // Boxes are in each file's own pixels, and the plaque is drawn at that size.
+  'cash-5000':                [25, 392, 240, 606],
+  'cash-15000':               [13, 196, 136, 323],
+  'cash-20000':               [13, 196, 136, 323],
+  'cash-50000':               [13, 196, 136, 323],
 };
 const MARGIN = 8;
 const NUMBER = '+254 112 657 174';

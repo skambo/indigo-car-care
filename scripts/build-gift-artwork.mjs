@@ -3,7 +3,7 @@
 //   images/gift-cards/<slug>-640.webp, <slug>-1200.webp   (public, storefront)
 //   api/_gc/masters/<slug>.webp
 // Optional: artwork-retouched/<slug>.png replaces the original as the source (originals are never modified).
-//   api/_gc/masters/<slug>.webp                           (1600 wide, used by the card renderer)
+//   api/_gc/masters/<slug>.webp                           (always 1600 wide, used by the card renderer; the 826px cash voucher files are scaled up)
 import sharp from 'sharp';
 import { readdir, stat, access } from 'node:fs/promises';
 import path from 'node:path';
@@ -26,6 +26,6 @@ for (const file of (await readdir(SRC)).filter(f => f.endsWith('.jpg')).sort()) 
     console.log(out, Math.round((await stat(out)).size / 1024) + ' KB');
   }
   const m = path.join(MASTER, `${slug}.webp`);
-  const info = await sharp(input).resize({ width: 1600, withoutEnlargement: true }).webp({ quality: 92, effort: 6 }).toFile(m);
+  const info = await sharp(input).resize({ width: 1600 }).webp({ quality: 92, effort: 6 }).toFile(m);
   console.log(m, `${info.width}x${info.height}`, Math.round((await stat(m)).size / 1024) + ' KB');
 }

@@ -12,7 +12,8 @@ const cell = v => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim(); // a stray 
 
 /** Pure: builds everything in the email from a card + order row. */
 export function buildOwnerEmail(card, order, origin) {
-  const cls = card.vehicle_class === 'ALL' ? 'All vehicles' : CLASSES[card.vehicle_class];
+  const cash = card.type === 'cash';
+  const cls = cash ? 'All' : card.vehicle_class === 'ALL' ? 'All vehicles' : CLASSES[card.vehicle_class];
   const link = `${origin}/gift/${card.token}`;
   const amount = order.amount_paid ?? order.amount_due;
   // Eleven tab separated values, in exactly this order, for pasting into Joe's register.
@@ -22,7 +23,10 @@ export function buildOwnerEmail(card, order, origin) {
   const waLink = `https://wa.me/${card.purchaser_phone}?text=${encodeURIComponent(waText)}`;
   const late = order.paid_after_promo_deadline === true;
   const test = card.livemode === false; // undefined (the hand-made card in gc-send-test-email) is left alone
-  const subject = `${test ? '[TEST] ' : ''}New gift card sale: ${card.service_name} for ${card.recipient_name}`;
+  const what = cash ? 'cash voucher' : 'gift card';
+  const subject = cash
+    ? `${test ? '[TEST] ' : ''}New cash voucher sale: KES ${Number(amount).toLocaleString('en-KE')} for ${card.recipient_name}`
+    : `${test ? '[TEST] ' : ''}New gift card sale: ${card.service_name} for ${card.recipient_name}`;
   const lines = [
     ['Redemption code', card.code], ['Service', card.service_name], ['Vehicle class', cls + (card.workshop_only ? ' (Workshop only)' : '')],
     ['Purchase date', card.purchase_date], ['Expiry date', card.expires_on + ' (' + longDate(card.expires_on) + ')'],
@@ -30,19 +34,21 @@ export function buildOwnerEmail(card, order, origin) {
     ['Amount paid', 'KES ' + Number(amount).toLocaleString('en-KE')], ['Paystack reference', card.paystack_reference], ['Gift link', link],
   ];
   const lateNote = 'Paid after the festive offer deadline: this payment was started before 31 Dec 2026 23:59:59 EAT and completed after it. The locked festive price was honoured.';
-  const testNote = 'TEST ORDER: paid in Paystack test mode. No real money moved. Do not honour this card.';
-  const text = `${test ? testNote + '\n\n' : ''}New gift card sale\n\n${lines.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${late ? lateNote + '\n\n' : ''}WhatsApp the purchaser:\n${waLink}\n\nRegister row (11 tab separated values):\n${row}\n\nThe gift card is attached.\n`;
+  const testNote = `TEST ORDER: paid in Paystack test mode. No real money moved. Do not honour this ${what}.`;
+  const balanceNote = 'The balance of this voucher is tracked by hand in the register. Subtract each redemption there.';
+  const text = `${test ? testNote + '\n\n' : ''}New ${what} sale\n\n${lines.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\n${cash ? balanceNote + '\n\n' : ''}${late ? lateNote + '\n\n' : ''}WhatsApp the purchaser:\n${waLink}\n\nRegister row (11 tab separated values):\n${row}\n\nThe ${what} is attached.\n`;
   const html = `<!DOCTYPE html><html><body style="margin:0;padding:24px 12px;background:#111;font-family:Arial,Helvetica,sans-serif;color:#ddd">
 <table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center"><table width="100%" style="max-width:560px;background:#1a1a1a;border:1px solid #2a2a2a" cellpadding="0" cellspacing="0">
-<tr><td style="background:#CC0000;padding:20px 28px"><div style="font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:rgba(255,255,255,.75)">Indigo Car Care Club</div><div style="font-size:24px;font-weight:900;color:#fff;margin-top:6px">New gift card sale</div></td></tr>
+<tr><td style="background:#CC0000;padding:20px 28px"><div style="font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:rgba(255,255,255,.75)">Indigo Car Care Club</div><div style="font-size:24px;font-weight:900;color:#fff;margin-top:6px">New ${what} sale</div></td></tr>
 <tr><td style="padding:24px 28px">
 ${test ? `<p style="margin:0 0 18px;padding:10px 12px;background:#2a0000;border:1px solid #CC0000;color:#ff8a8a;font-size:13px;font-weight:bold">${esc(testNote)}</p>` : ''}
+${cash ? `<p style="margin:0 0 18px;padding:10px 12px;background:#1d1d1d;border:1px solid #444;color:#ddd;font-size:13px">${esc(balanceNote)}</p>` : ''}
 ${late ? `<p style="margin:0 0 18px;padding:10px 12px;background:#2a1f00;border:1px solid #5c4400;color:#f3c969;font-size:13px">${esc(lateNote)}</p>` : ''}
 <table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse">${lines.map(([k, v]) => `<tr><td style="padding:8px 0;border-bottom:1px solid #2a2a2a;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#777;width:38%;vertical-align:top">${esc(k)}</td><td style="padding:8px 0;border-bottom:1px solid #2a2a2a;font-size:14px;color:#fff;word-break:break-word">${k === 'Gift link' ? `<a href="${esc(v)}" style="color:#e66">${esc(v)}</a>` : esc(v)}</td></tr>`).join('')}</table>
 <p style="margin:22px 0 8px"><a href="${esc(waLink)}" style="display:inline-block;background:#25D366;color:#000;text-decoration:none;font-weight:bold;padding:12px 18px;font-size:14px">WhatsApp the purchaser</a></p>
 <p style="margin:22px 0 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#777">Register row (select, copy, paste into the register)</p>
 <pre style="margin:0;padding:10px;background:#0d0d0d;border:1px solid #2a2a2a;color:#9be09b;font-size:12px;white-space:pre-wrap;word-break:break-all;tab-size:4">${esc(row)}</pre>
-<p style="margin:18px 0 0;font-size:12px;color:#888">The gift card is attached.</p>
+<p style="margin:18px 0 0;font-size:12px;color:#888">The ${what} is attached.</p>
 </td></tr></table></td></tr></table></body></html>`;
   return { to: [JOE_EMAIL], subject, html, text, row, waLink, link };
 }
@@ -78,7 +84,7 @@ export async function ensureOwnerEmail(cardId, origin) {
         body: JSON.stringify({
           from: process.env.RESEND_FROM_ADDRESS || 'onboarding@resend.dev', // same sender approach as the booking emails
           to: mail.to, subject: mail.subject, html: mail.html, text: mail.text,
-          attachments: [{ filename: `Indigo-Gift-Card-${card.code}.jpg`, content: jpg.toString('base64') }],
+          attachments: [{ filename: `Indigo-${card.type === 'cash' ? 'Cash-Voucher' : 'Gift-Card'}-${card.code}.jpg`, content: jpg.toString('base64') }],
         }),
       });
       body = await res.json().catch(() => ({}));

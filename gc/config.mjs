@@ -14,6 +14,8 @@ export const PROMO = {
 export const CLOSED_MESSAGE = 'Festive gift cards have ended. WhatsApp us to enquire';
 
 export const EXPIRY_MONTHS = 6; // six calendar months from purchase. Joe to confirm (brief also mentions 180 days).
+// CASH VOUCHERS. Sold at exactly face value, no discount, and NOT tied to the festive deadline above.
+export const CASH_EXPIRY_MONTHS = 12; // twelve calendar months from purchase. The artwork prints "Valid for 12 months from date of purchase". Joe to confirm.
 export const CURRENCY = 'KES';
 export const WHATSAPP_NUMBER = '254112657174'; // existing concierge number, +254 112 657 174
 export const WORKSHOP_NOTE = 'Workshop only: Industrial Area, Nairobi';
@@ -24,6 +26,7 @@ export const ART_SIZE = {
   'signature-spa': [1600, 900], 'extreme-clean': [1600, 846], 'ceramic-coating-sedan': [1600, 900],
   'ceramic-coating-suv': [1600, 900], 'aero-clean-engine': [1600, 846], 'undercarriage-deep-blast': [1600, 846],
   'bumper-to-bumper': [1600, 900], 'sovereign-spa': [1600, 846], 'cabin-refresh': [1600, 845],
+  'cash-5000': [1536, 1024], 'cash-15000': [826, 460], 'cash-20000': [826, 461], 'cash-50000': [826, 461], // the files as supplied
 };
 
 export const CLASSES = {
@@ -138,6 +141,17 @@ export const PRODUCTS = [
   },
 ];
 
+// Cash vouchers: the same shape as a product with one variant, so ordering, issuing and rendering reuse the same code.
+// The SKU is <code>_ALL, e.g. CASH_VOUCHER_15000_ALL. Face value = price. Kept out of PRODUCTS and allSkus() because
+// nothing about them is discounted or festive.
+export const CASH_NAME = 'Cash voucher';
+export const CASH_FACES = [5000, 15000, 20000, 50000]; // the amount printed on each approved design
+export const CASH_PRODUCTS = CASH_FACES.map(face => ({
+  code: `CASH_VOUCHER_${face}`, name: CASH_NAME, cash: true, face, art: `cash-${face}`, workshopOnly: false,
+  blurb: 'Redeemable for any service at Indigo Car Care Club. Use it across more than one visit until the balance is used up.',
+  variants: [{ cls: 'ALL', price: face }],
+}));
+
 // ── Helpers shared by browser and server ─────────────────────────────────────
 
 export const skuOf = (p, v) => `${p.code}_${v.cls}`;
@@ -146,6 +160,7 @@ export const skuOf = (p, v) => `${p.code}_${v.cls}`;
 export const artOf = (p, v) => v.art || p.art || null;
 
 export function variantAvailable(p, v) {
+  if (p.cash) return artOf(p, v) !== null && v.price === p.face; // no printed price pair, no discount
   return artOf(p, v) !== null && !v.hold && Number.isInteger(v.price) && v.price > 0 &&
     Array.isArray(v.printed) && v.printed[0] === v.price && v.printed[1] === festivePrice(v.price);
 }
@@ -158,7 +173,10 @@ export function allSkus() {
 
 export function findSku(sku) {
   const s = String(sku || '').toUpperCase();
-  return allSkus().find(x => x.sku === s) || null;
+  const hit = allSkus().find(x => x.sku === s);
+  if (hit) return hit;
+  const c = CASH_PRODUCTS.find(p => skuOf(p, p.variants[0]) === s);
+  return c ? { sku: s, product: c, variant: c.variants[0], available: variantAvailable(c, c.variants[0]) } : null;
 }
 
 /** Resolve a deep link: exact SKU, or a product code without a class. */
@@ -166,7 +184,7 @@ export function resolveDeepLink(q) {
   const s = String(q || '').toUpperCase();
   const exact = findSku(s);
   if (exact) return { product: exact.product, cls: exact.variant.cls };
-  const p = PRODUCTS.find(x => x.code === s);
+  const p = PRODUCTS.find(x => x.code === s) || CASH_PRODUCTS.find(x => x.code === s);
   return p ? { product: p, cls: p.variants[0].cls } : null;
 }
 

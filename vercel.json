@@ -6,6 +6,10 @@
       "destination": "/gift-cards-terms.html"
     },
     {
+      "source": "/gift-cards/cash-terms",
+      "destination": "/gift-cards-cash-terms.html"
+    },
+    {
       "source": "/gift-cards/thanks",
       "destination": "/gift-cards-thanks.html"
     },
