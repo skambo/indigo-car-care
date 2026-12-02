@@ -202,7 +202,8 @@ test("Joe's email: one per sale, to Joe, subject, attachment is the Download fil
   assert.equal(S.emails.length, 1);
   const m = S.emails[0]; const card = (await cards()).find(c => c.paystack_reference === ref);
   assert.deepEqual(m.to, ['jkcartage2015@gmail.com']); assert.equal(m.from, 'gifts@example.test');
-  assert.equal(m.subject, 'New gift card sale: Bumper to Bumper Restoration for Wanjiru');
+  assert.equal(m.subject, '[TEST] New gift card sale: Bumper to Bumper Restoration for Wanjiru'); // test mode key, so Joe sees it is not real
+  assert.match(m.text, /^TEST ORDER/);
   assert.equal(m.attachments.length, 1); assert.equal(m.attachments[0].filename, `Indigo-Gift-Card-${card.code}.jpg`);
   const att = Buffer.from(m.attachments[0].content, 'base64'); const dl = Buffer.from(await (await fetch(`${S.base}/api/gc?a=img&token=${token}&dl=1`)).arrayBuffer());
   assert.ok(att.equals(dl), 'attachment must be byte identical to the Download file');
@@ -245,4 +246,74 @@ test('WhatsApp share and book links carry the secure link and the code', async (
   const js = await (await fetch(`${S.base}/gc/thanks.mjs`)).text();
   assert.match(js, /wa\.me\/\?text=\$\{encodeURIComponent\(shareMsg\)\}/); assert.match(js, /Open it here: \$\{link\}/); assert.match(js, /I would like to book my gift card service\. My redemption code is \$\{info\.code\}/);
   assert.ok(!/\bSent\b/.test(js));
+});
+
+// ── Test/live guards, livemode column, purge ──
+const LIVE = 'sk_live_abcdefghijklmnopqrstuvwxyz123456', TESTK = 'sk_test_abcdefghijklmnopqrstuvwxyz123456';
+const withEnv = async (vars, fn) => {
+  const keys = ['VERCEL_ENV', 'PAYSTACK_SECRET_KEY']; const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+  for (const [k, v] of Object.entries(vars)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  try { return await fn(); } finally { for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
+};
+test('guards: sk_live_ is refused outside Production, sk_test_ is refused in Production, and no message or log ever contains a key', async () => {
+  const logged = []; const orig = { e: console.error, l: console.log, w: console.warn };
+  console.error = console.log = console.warn = (...a) => logged.push(a.map(String).join(' '));
+  const msgs = [];
+  try {
+    for (const env of [undefined, 'development', 'preview']) await withEnv({ VERCEL_ENV: env, PAYSTACK_SECRET_KEY: LIVE }, () => { try { secretKey(); assert.fail('live key accepted in ' + env); } catch (e) { msgs.push(e.message); assert.match(e.message, /LIVE Paystack key outside Production/); } });
+    await withEnv({ VERCEL_ENV: 'production', PAYSTACK_SECRET_KEY: TESTK }, () => { try { secretKey(); assert.fail('test key accepted in production'); } catch (e) { msgs.push(e.message); assert.match(e.message, /TEST Paystack key in Production/); } });
+    // the allowed combinations
+    await withEnv({ VERCEL_ENV: 'production', PAYSTACK_SECRET_KEY: LIVE }, () => assert.equal(secretKey(), LIVE));
+    for (const env of [undefined, 'development', 'preview']) await withEnv({ VERCEL_ENV: env, PAYSTACK_SECRET_KEY: TESTK }, () => assert.equal(secretKey(), TESTK));
+    // the signature check and the checkout are refused too
+    await withEnv({ VERCEL_ENV: 'preview', PAYSTACK_SECRET_KEY: LIVE }, async () => {
+      const { validSignature } = await import('../api/_gc/paystack.js'); assert.throws(() => validSignature('{}', 'abc'));
+      const before = (await S.pg.query('SELECT count(*)::int n FROM gc_orders')).rows[0].n;
+      await assert.rejects(() => createCheckout(good(), 'http://x'), e => e instanceof UserError && e.status === 503);
+      assert.equal((await S.pg.query('SELECT count(*)::int n FROM gc_orders')).rows[0].n, before, 'no order may be stored when the key is refused');
+    });
+  } finally { Object.assign(console, { error: orig.e, log: orig.l, warn: orig.w }); }
+  for (const text of [...logged, ...msgs]) { assert.ok(!text.includes(LIVE) && !text.includes(TESTK) && !/sk_(live|test)_[A-Za-z0-9]{10,}/.test(text), 'a key appeared in output: ' + text.slice(0, 40)); }
+  assert.ok(logged.length >= 4);
+});
+test('livemode: set from the key prefix on orders and cards; test mode rows are false; live Joe email has no [TEST]', async () => {
+  const ref = await buy(); pay(ref); await settle(ref);
+  assert.equal((await orderOf(ref)).livemode, false); assert.equal((await cards()).find(c => c.paystack_reference === ref).livemode, false);
+  await withEnv({ VERCEL_ENV: 'production', PAYSTACK_SECRET_KEY: LIVE }, async () => {
+    S.emails.length = 0;
+    const r = await createCheckout(good(), 'http://localhost:3211'); // fake Paystack accepts whatever key is in the environment
+    assert.equal((await orderOf(r.reference)).livemode, true);
+    pay(r.reference); assert.equal((await settle(r.reference)).state, 'issued');
+    assert.equal((await cards()).find(c => c.paystack_reference === r.reference).livemode, true);
+    assert.equal(S.emails.length, 1); assert.ok(!S.emails[0].subject.includes('[TEST]')); assert.ok(!/TEST ORDER/.test(S.emails[0].text));
+    // a test order can not be settled by the live key, and a live order not by the test key
+    const t = (await S.pg.query("SELECT reference FROM gc_orders WHERE livemode=false AND payment_status='pending' LIMIT 1")).rows[0];
+    if (t) { pay(t.reference); assert.equal((await settle(t.reference)).state, 'unknown'); assert.equal((await cards()).filter(c => c.paystack_reference === t.reference).length, 0); }
+  });
+  const liveRef = (await S.pg.query('SELECT reference FROM gc_orders WHERE livemode=true LIMIT 1')).rows[0].reference;
+  const stuck = await withEnv({ VERCEL_ENV: 'production', PAYSTACK_SECRET_KEY: LIVE }, () => createCheckout(good(), 'http://x')); pay(stuck.reference);
+  assert.equal((await settle(stuck.reference)).state, 'unknown'); assert.ok(liveRef); // now running with the test key again
+});
+test('purge: lists only test rows, deletes only test rows, live rows and their cards survive', async () => {
+  const { planPurge, runPurge } = await import('../api/_gc/purge.js');
+  const liveRefs = await withEnv({ VERCEL_ENV: 'production', PAYSTACK_SECRET_KEY: LIVE }, async () => {
+    const out = []; for (let i = 0; i < 2; i++) { const r = await createCheckout(good(), 'http://x'); pay(r.reference); await settle(r.reference); out.push(r.reference); } return out;
+  });
+  const count = async () => (await S.pg.query('SELECT (SELECT count(*) FROM gc_orders WHERE livemode)::int lo, (SELECT count(*) FROM gc_orders WHERE NOT livemode)::int to_, (SELECT count(*) FROM gc_cards WHERE livemode)::int lc, (SELECT count(*) FROM gc_cards WHERE NOT livemode)::int tc')).rows[0];
+  const before = await count(); assert.ok(before.to_ > 3 && before.tc > 3 && before.lo >= 2);
+  const plan = await planPurge();
+  assert.equal(plan.doomed.length, before.to_); assert.ok(plan.doomed.every(r => !liveRefs.includes(r.reference)));
+  assert.equal(plan.keptOrders, before.lo); assert.equal(plan.keptCards, before.lc);
+  assert.deepEqual(await count(), before, 'planning must not delete anything');
+  const r = await runPurge();
+  assert.equal(r.orders, before.to_); assert.equal(r.cards, before.tc);
+  const after = await count(); assert.deepEqual(after, { lo: before.lo, to_: 0, lc: before.lc, tc: 0 });
+  for (const ref of liveRefs) assert.ok((await cards()).some(c => c.paystack_reference === ref));
+  assert.equal((await planPurge()).doomed.length, 0); assert.deepEqual(await runPurge(), { cards: 0, orders: 0 });
+});
+test('migration is idempotent and adds livemode with default false (existing rows become test rows)', async () => {
+  const { SCHEMA } = await import('../api/_gc/schema.js'); const { query } = await import('../api/_gc/db.js');
+  for (const stmt of [...SCHEMA, ...SCHEMA]) await query(stmt);
+  const cols = (await S.pg.query("SELECT table_name, column_default, is_nullable FROM information_schema.columns WHERE column_name='livemode' ORDER BY 1")).rows;
+  assert.deepEqual(cols.map(c => [c.table_name, c.column_default, c.is_nullable]), [['gc_cards', 'false', 'NO'], ['gc_orders', 'false', 'NO']]);
 });

@@ -17,6 +17,7 @@ export const SCHEMA = [
     price_locked_at            timestamptz NOT NULL,
     promo_ends_at              timestamptz NOT NULL,
     paid_after_promo_deadline  boolean NOT NULL DEFAULT false,
+    livemode                   boolean NOT NULL DEFAULT false,
     purchaser_name             text NOT NULL,
     purchaser_email            text NOT NULL,
     purchaser_phone            text NOT NULL,
@@ -48,8 +49,12 @@ export const SCHEMA = [
     owner_email_claimed_at timestamptz,
     owner_email_sent_at timestamptz,
     owner_email_error   text,
+    livemode            boolean NOT NULL DEFAULT false,
     created_at          timestamptz NOT NULL DEFAULT now()
   )`,
   // Safe on a database created by an earlier run of this script.
   `ALTER TABLE gc_cards ADD COLUMN IF NOT EXISTS owner_email_claimed_at timestamptz`,
+  // livemode = the Paystack key was sk_live_ when the row was created. Rows that exist before this column are all test rows.
+  `ALTER TABLE gc_orders ADD COLUMN IF NOT EXISTS livemode boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE gc_cards ADD COLUMN IF NOT EXISTS livemode boolean NOT NULL DEFAULT false`,
 ];

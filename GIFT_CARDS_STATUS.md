@@ -1,13 +1,10 @@
 # Gift cards: status
 
-Branch `gift-cards`, local only (not pushed, not merged). Stages A, B and C are built. All items below were checked on disk and by tests.
+Branch `gift-cards`, local only (not pushed, not merged). Stages A, B and C are built, plus plaques, guards and livemode. All items below were checked on disk and by tests.
 **Terms wording, the default festive message and the six month expiry are DRAFT, pending Joe.**
 
-## Open: QR box retouch (needs your decision)
-I could not remove the "Scan to book" boxes naturally. Four automatic methods were tried (Telea, texture shift-map, row and column interpolation, grain matching). Every result shows a visible patch: a flat rectangle on the dark seat (Cabin Refresh) and shirt (Undercarriage), smear on the chrome grille (Aero-Clean), and a wrong-colour block on the tiled floor (Signature Spa). Before/after crops of the best attempt per design are in
-`/private/tmp/claude-501/-Users-sandrak-Documents-Projects-indigo-car-care/6523d721-5f50-40ea-b229-6317ce8685d0/scratchpad/rt/` (`*-ba.png`, left = original, right = attempt).
-Nothing was changed: the originals are untouched and the live artwork for these four designs still shows the boxes.
-Options: (1) get clean versions from whoever made the art, drop them in `artwork-retouched/<slug>.png`, run `npm run gc:artwork` (already supported); (2) retouch with a generative fill tool (Photoshop or similar) and do the same; (3) sell only Extreme Clean, Bumper to Bumper and Sovereign Spa until clean art arrives (I can disable the four designs); (4) ship as is. The Signature Spa and Cabin Refresh QR codes did not decode with two decoders, so they likely do not scan.
+## QR boxes: done with plaques
+Every "Scan to book" box (the real QR codes on Signature Spa and Cabin Refresh, the empty boxes on Aero-Clean and Undercarriage) is covered by a plaque reading "Book on WhatsApp" and +254 112 657 174, silver on black with the red frame, 8px larger than the box on every side. `scripts/build-qr-plaques.mjs` writes `artwork-retouched/<slug>.png` from the untouched `artwork-originals/`, and `npm run gc:artwork` bakes it into the web versions and masters. Re-run both if the artwork changes. The number is small on the plaque (about 14px on the 1600px canvas) because the box is small.
 
 ## What exists
 One function `api/gc.js` (2 of 12 in total). Pages: `/gift-cards`, `/gift-cards/terms`, `/gift-cards/thanks?reference=REF`, `/gift/TOKEN`.
@@ -17,12 +14,12 @@ Festive edition: storefront closes after 31 Dec 2026 23:59:59 EAT ("Festive gift
 ## Card image sizes (1600px canvas, all text 48px or more, code 84px)
 Preview on pages and link previews: 1000px wide JPEG, 140 to 163 KB across all designs (limit 250). Download and Joe's attachment: 1600px JPEG quality 88, 329 to 396 KB (PNG was 2.2 MB, so JPEG is used). They are the same bytes (tested). Sizes per design are printed by `npm test`.
 
-## Paystack
-Booking page uses the live public key inline, currency KES, no `channels` list, `custom_fields` metadata. Gift cards reuse KES and the metadata style, and also leave `channels` unset so the dashboard's enabled channels (card, M-Pesa) apply, exactly as booking does. Check M-Pesa is enabled in the Paystack dashboard.
-Server side initialise and verify use `PAYSTACK_SECRET_KEY` (env var only; `.env` and `.env.*` are gitignored, `.env.example` lists names only). The key must start `sk_test_` or `sk_live_`; the check logs at start up and the payment endpoints refuse to run otherwise. No secret is logged.
-Booking payments are untouched (`book.html` and `api/send-booking-email.js` unchanged; regression test passes).
-**Deployment Protection:** if Vercel Authentication is on for Preview (the default on current plans, to my knowledge; I cannot see your project settings), Paystack's server calls to a preview URL get Vercel's login page, so the webhook will not reach it. The customer's browser redirect works because you are logged in. This is why the callback path (the thanks page) alone verifies, issues the card and sends Joe's email; the webhook is only a backup. Test mode webhooks to Production would fail the signature check (different key), so in test mode rely on the callback.
-Webhook URL (when you want the backup): `https://indigocarcare.com/api/gc?a=webhook`. Paystack allows one per mode; non gift events are acknowledged and ignored.
+## Paystack, test and live
+Booking page uses the live public key inline, currency KES, no `channels` list. Gift cards reuse KES and leave `channels` unset so the dashboard's enabled channels apply. Booking payments are untouched (`book.html` and `api/send-booking-email.js` unchanged; regression test passes).
+Server side initialise and verify use `PAYSTACK_SECRET_KEY` (env var only; `.env` and `.env.*` are gitignored). Guards in `api/_gc/paystack.js`: `sk_live_` is refused unless Vercel's `VERCEL_ENV` is `production`; `sk_test_` is refused in Production; anything else malformed is refused. Refused means checkout answers 503 "temporarily unavailable" and stores no order; settle and the webhook fail too. Messages and logs never contain a key. Local runs have no `VERCEL_ENV`, so a live key is refused on a laptop. (Needs Vercel's "Automatically expose System Environment Variables" on, which is the default. If it were off, a live key would be refused everywhere, which is the safe failure.)
+`livemode` (boolean, default false) is on `gc_orders` and `gc_cards`, set from the key prefix when the order is created and copied to the card. An order made in one mode cannot be settled in the other. Test-mode sales email Joe with subject "[TEST] ..." and a red banner.
+`npm run gc:purge-test` lists every test row (and the live rows it keeps), then asks you to type DELETE. `-- --dry-run` lists only. Live rows are never touched.
+Webhook URL (backup only, the thanks page callback is the main path): `https://indigocarcare.com/api/gc?a=webhook` (the apex is canonical: www redirects to it, and Paystack does not follow redirects on webhooks). Paystack allows one URL per mode.
 
 ## Joe's guide (replaces the earlier steps 5 and 6)
 1. A sale arrives as an email: subject "New gift card sale: SERVICE for RECIPIENT", the card attached, all details, a WhatsApp the purchaser link, and a register row. Paste the row into the sheet (11 columns A to K, tab separated).
@@ -53,13 +50,8 @@ All printed prices match. Footer on every design: "10% valid through Dec 31st. C
 ## For Joe to confirm
 Ceramic Coating fixed prices. Terms wording, especially clauses 4, 5 and 6 (and the three service-time clauses reused from terms.html). Default festive message. Six calendar month expiry. Sovereign Spa and cryo services as one price for any vehicle.
 
-## Setup checklist (you)
-1. **Neon:** Vercel project, Storage, Marketplace, Neon, create. It adds `DATABASE_URL` automatically. Then run once: `vercel env pull .env.local` and `npm run gc:migrate`.
-2. **Paystack keys:** Vercel, Settings, Environment Variables: `PAYSTACK_SECRET_KEY` = test key for Preview (and local `.env.local`), live key for Production later. Resend: confirm `RESEND_API_KEY` and `RESEND_FROM_ADDRESS` are set for Preview and Production.
-3. **Real database concurrency test** (see below).
-4. **Joe's email:** `npm run gc:test-email -- jkcartage2015@gmail.com` sends one marked [TEST] email through your real Resend setup. Check inbox and spam. If `RESEND_FROM_ADDRESS` is unset, the sender is `onboarding@resend.dev`, which Resend only lets deliver to the Resend account owner's own address. If Joe is not that address, verify a domain in Resend first (not done here, as instructed).
-5. **Webhook (optional backup):** paste the URL above into Paystack, test and later live.
-6. Push the branch yourself and open the preview: buy with a Paystack test card, open the card image and download, confirm the card fonts render (not tested on Vercel from here).
+## Launch checklist
+See the reply that came with this change, or `LAUNCH_CHECKLIST.md`.
 
 ### Real Neon concurrency test (`npm run gc:test:live`)
 1. In the Neon console open your project, Branches, create a branch named `test` (so no real data is touched). Copy its connection string.
@@ -68,6 +60,6 @@ Ceramic Coating fixed prices. Terms wording, especially clauses 4, 5 and 6 (and 
 4. Part B, `npm run gc:test:live -- --paystack`, starts a real Paystack TEST payment: open the printed URL, pay with a test card, and it checks 20 parallel verifications give one card. Not run by me.
 Not yet proved: Part A and B on real Neon/Paystack. I ran Part A's script logic against the in-memory database only.
 
-## Tests (`npm test`, 26 pass, in-memory Postgres + fake Paystack + fake Resend)
+## Tests (`npm test`, 30 pass, in-memory Postgres + fake Paystack + fake Resend)
 Prices and printed match; deadline boundary; ceramic/headlight/PowerCore disabled; expiry maths; phone and code rules; malformed key; server price and minor units; tampering (amount, currency); failed/cancelled/pending/unknown; duplicate and parallel callbacks and webhooks give one card; paid-late flag and locked price; webhook signature and booking events ignored; no data leaks on gift/thanks; image sizes; text sizes; Joe's email (recipient, subject, attachment identical to Download, details, 11 column row, WhatsApp link, no admin link, failure recorded and retried, no duplicate); callback alone issues and emails; booking email regression.
 Browser checks (390px and 1280px): no horizontal overflow on storefront, terms, thanks, home, products, careers, blog; deep link highlights its card; full purchase flow works end to end locally.

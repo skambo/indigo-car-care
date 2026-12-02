@@ -2,19 +2,28 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const BASE = () => process.env.PAYSTACK_API_BASE || 'https://api.paystack.co'; // override is for tests only
 
-/** The secret key must look like a real Paystack secret key. We have had a malformed key before. */
+/** Where this code is running: Vercel sets VERCEL_ENV to production, preview or development. Unset means a local machine. */
+export const environment = () => process.env.VERCEL_ENV || 'local';
+
+/**
+ * The secret key must look like a real Paystack secret key AND match the environment:
+ * sk_live_ only in Production, sk_test_ never in Production. Messages never contain the key.
+ */
 export function secretKey() {
   const k = process.env.PAYSTACK_SECRET_KEY;
-  if (!k || !/^sk_(test|live)_[A-Za-z0-9]{10,}$/.test(k.trim())) {
-    const msg = 'PAYSTACK_SECRET_KEY is missing or malformed. It must start with sk_test_ or sk_live_.';
-    console.error('[gift-cards] ' + msg);
-    throw new Error(msg);
-  }
+  let msg = null;
+  if (!k || !/^sk_(test|live)_[A-Za-z0-9]{10,}$/.test(k.trim())) msg = 'PAYSTACK_SECRET_KEY is missing or malformed. It must start with sk_test_ or sk_live_.';
+  else if (k.trim().startsWith('sk_live_') && environment() !== 'production') msg = `Refusing to use a LIVE Paystack key outside Production (environment: ${environment()}). Use an sk_test_ key here.`;
+  else if (k.trim().startsWith('sk_test_') && environment() === 'production') msg = 'Refusing to use a TEST Paystack key in Production. Set the sk_live_ key for Production.';
+  if (msg) { console.error('[gift-cards] ' + msg); throw new Error(msg); }
   return k.trim();
 }
 
+/** true when the (valid, environment-matched) key is a live key. Throws exactly like secretKey(). */
+export const isLive = () => secretKey().startsWith('sk_live_');
+
 // Fail loudly in the logs at cold start, without breaking read only endpoints (gift page, card image).
-try { secretKey(); } catch { /* logged above */ }
+try { console.log(`[gift-cards] Paystack mode: ${isLive() ? 'live' : 'test'} (environment: ${environment()})`); } catch { /* logged above */ }
 
 async function call(path, init = {}) {
   const res = await fetch(BASE() + path, {

@@ -28,16 +28,21 @@ export async function createCheckout(input, origin, now = new Date()) {
   if (recipientName.length < 1) throw new UserError("Please enter the recipient's name.");
   if (input.acceptTerms !== true || input.termsVersion !== TERMS_VERSION) throw new UserError('Please accept the Gift Card Terms to continue.');
 
+  // The key decides test or live. A key that does not match the environment stops the checkout BEFORE any order is stored.
+  let live;
+  try { live = paystack.isLive(); }
+  catch { throw new UserError('Gift card payments are temporarily unavailable. Please WhatsApp us.', 503, 'payments_unavailable'); }
+
   const price = priceFor(hit.variant.price, now); // null only when closed, handled above
   const reference = makeReference();
   const { product, variant } = hit;
 
   await query(
     `INSERT INTO gc_orders (reference, type, payment_status, sku, service_code, vehicle_class, original_price, discount, amount_due,
-       currency, price_locked_at, promo_ends_at, purchaser_name, purchaser_email, purchaser_phone, recipient_name, message, terms_version, terms_accepted_at)
-     VALUES ($1,'service','pending',$2,$3,$4,$5,$6,$7,'KES',$8,$9,$10,$11,$12,$13,$14,$15,$8)`,
+       currency, price_locked_at, promo_ends_at, purchaser_name, purchaser_email, purchaser_phone, recipient_name, message, terms_version, terms_accepted_at, livemode)
+     VALUES ($1,'service','pending',$2,$3,$4,$5,$6,$7,'KES',$8,$9,$10,$11,$12,$13,$14,$15,$8,$16)`,
     [reference, hit.sku, product.code, variant.cls, price.original, price.discount, price.payable, now.toISOString(), PROMO.endsAt,
-      purchaserName, email, phone, recipientName, message, TERMS_VERSION],
+      purchaserName, email, phone, recipientName, message, TERMS_VERSION, live],
   );
 
   try {
@@ -89,6 +94,9 @@ export async function settle(reference, origin = 'https://indigocarcare.com') {
     return { state: 'issued', token: existing[0].token, orderId: order.id };
   }
 
+  // A test order can never be settled with a live key, or the reverse: the modes are separate worlds.
+  if (order.livemode !== paystack.isLive()) { console.error('[gift-cards] order mode does not match the current Paystack key mode', order.reference); return { state: 'unknown' }; }
+
   let v;
   try { v = await paystack.verify(reference); }
   catch (e) { console.error('[gift-cards] verify error', e.message); return { state: 'pending', note: 'verify_unavailable' }; }
@@ -127,10 +135,10 @@ async function issue(order, d, origin) {
         [`UPDATE gc_orders SET payment_status='paid', amount_paid=$2, paid_at=$3, paid_after_promo_deadline=$4 WHERE id=$1 AND payment_status<>'paid'`,
           [order.id, Math.round(Number(d.amount) / 100), paidAt.toISOString(), afterDeadline]],
         [`INSERT INTO gc_cards (order_id, code, token, type, sku, service_name, vehicle_class, workshop_only, paystack_reference,
-            purchaser_name, purchaser_email, purchaser_phone, recipient_name, message, purchase_date, expires_at)
-          VALUES ($1,$2,$3,'service',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (order_id) DO NOTHING`,
+            purchaser_name, purchaser_email, purchaser_phone, recipient_name, message, purchase_date, expires_at, livemode)
+          VALUES ($1,$2,$3,'service',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (order_id) DO NOTHING`,
           [order.id, makeCode(), makeToken(), order.sku, hit.product.name, order.vehicle_class, hit.product.workshopOnly, order.reference,
-            order.purchaser_name, order.purchaser_email, order.purchaser_phone, order.recipient_name, order.message, purchaseDate, expires]],
+            order.purchaser_name, order.purchaser_email, order.purchaser_phone, order.recipient_name, order.message, purchaseDate, expires, order.livemode]],
       ]);
       break;
     } catch (e) {
