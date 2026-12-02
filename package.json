@@ -1,0 +1,13 @@
+{
+  "name": "indigo-car-care",
+  "private": true,
+  "description": "Static site on Vercel with serverless functions in /api",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "gc:artwork": "node scripts/build-gift-artwork.mjs",
+    "gc:check-prices": "node scripts/check-gift-prices.mjs"
+  },
+  "dependencies": {
+    "sharp": "^0.34.0"
+  }
+}
