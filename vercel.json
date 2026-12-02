@@ -1,3 +1,27 @@
 {
-  "cleanUrls": true
+  "cleanUrls": true,
+  "rewrites": [
+    {
+      "source": "/gift-cards/terms",
+      "destination": "/gift-cards-terms.html"
+    },
+    {
+      "source": "/gift-cards/cash-terms",
+      "destination": "/gift-cards-cash-terms.html"
+    },
+    {
+      "source": "/gift-cards/thanks",
+      "destination": "/gift-cards-thanks.html"
+    },
+    {
+      "source": "/gift/:token",
+      "destination": "/api/gc?a=page&token=:token"
+    }
+  ],
+  "functions": {
+    "api/gc.js": {
+      "includeFiles": "api/_gc/{fonts,masters}/**",
+      "maxDuration": 30
+    }
+  }
 }
