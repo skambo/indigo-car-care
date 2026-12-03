@@ -35,8 +35,6 @@ export const CLASSES = {
   ALL: 'All vehicles',
 };
 
-const HOLD_CERAMIC = 'Disabled until Joe confirms the fixed gift card price (booking page says final price is confirmed on-site).';
-
 // SKU = <SERVICE_CODE>_<CLASS>, e.g. BUMPER_TO_BUMPER_CRYO_ALL, EXTREME_CLEAN_SUV.
 // A deep link may omit the class (?sku=EXTREME_CLEAN) and the page preselects the first class.
 // price = standard KES price from the existing service config (book.html). null = not confirmed.
@@ -75,8 +73,8 @@ export const PRODUCTS = [
     art: null, // each class has its own approved design, set per variant
     workshopOnly: false,
     variants: [
-      { cls: 'SEDAN', price: 80000, printed: [80000, 72000], art: 'ceramic-coating-sedan', hold: HOLD_CERAMIC },
-      { cls: 'SUV', price: 90000, printed: [90000, 81000], art: 'ceramic-coating-suv', hold: HOLD_CERAMIC },
+      { cls: 'SEDAN', price: 80000, printed: [80000, 72000], art: 'ceramic-coating-sedan' },
+      { cls: 'SUV', price: 90000, printed: [90000, 81000], art: 'ceramic-coating-suv' },
     ],
   },
   {
