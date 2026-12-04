@@ -27,9 +27,11 @@ test('prices: every enabled SKU is 10% off the site price and matches the printe
   }
   assert.equal(priceFor(75000).payable, 67500); assert.equal(priceFor(145000).payable, 130500);
 });
-test('ceramic coating, headlight and powercore are disabled; cabin refresh is enabled', () => {
+test('ceramic coating and cabin refresh are enabled; headlight and powercore are disabled', () => {
   const on = s => allSkus().find(x => x.sku === s).available;
-  assert.equal(on('CERAMIC_COATING_SEDAN'), false); assert.equal(on('CERAMIC_COATING_SUV'), false);
+  assert.equal(on('CERAMIC_COATING_SEDAN'), true); assert.equal(on('CERAMIC_COATING_SUV'), true);
+  assert.equal(priceFor(findSku('CERAMIC_COATING_SEDAN').variant.price, new Date('2026-12-02T10:00:00+03:00')).payable, 72000);
+  assert.equal(priceFor(findSku('CERAMIC_COATING_SUV').variant.price, new Date('2026-12-02T10:00:00+03:00')).payable, 81000);
   assert.equal(on('HEADLIGHT_RESTORATION_ALL'), false); assert.equal(on('POWERCORE_CRYO_ALL'), false);
   assert.equal(on('CABIN_REFRESH_SUV'), true);
 });
@@ -62,7 +64,7 @@ test('checkout: server price, minor units, KES, IGC reference (84 bits), metadat
   assert.equal(o.original_price, 75000); assert.equal(o.discount, 7500); assert.equal(o.amount_due, 67500); assert.equal(o.terms_version, TERMS_VERSION); assert.ok(o.terms_accepted_at); assert.equal(o.purchaser_phone, '254712345678');
 });
 test('checkout validation', async () => {
-  for (const bad of [{ sku: 'NOPE' }, { sku: 'CERAMIC_COATING_SUV' }, { sku: 'HEADLIGHT_RESTORATION_ALL' }, { acceptTerms: false }, { termsVersion: 'old' },
+  for (const bad of [{ sku: 'NOPE' }, { sku: 'HEADLIGHT_RESTORATION_ALL' }, { acceptTerms: false }, { termsVersion: 'old' },
     { phone: '123' }, { email: 'x' }, { purchaserName: '' }, { recipientName: '' }]) {
     const r = await post(good(bad)); assert.equal(r.status, 400, JSON.stringify(bad));
   }
@@ -147,13 +149,12 @@ test('card images: preview ~1000px under 250 KB, full 1600px JPEG for Download, 
     await sharp(pb).toFile(`${process.env.GC_SHOTS || '/tmp'}/gc-${x.sku}.jpg`).catch(() => {});
     seen.add(x.product.art || x.variant.art);
   }
-  assert.equal(seen.size, 7);
+  assert.equal(seen.size, 9); // seven single-design products plus the two ceramic classes
   const { renderFull } = await import('../api/_gc/render.js');
-  for (const sku of ['CERAMIC_COATING_SEDAN', 'CERAMIC_COATING_SUV']) { // on hold, but must render when Joe confirms
+  for (const sku of ['CERAMIC_COATING_SEDAN', 'CERAMIC_COATING_SUV']) { // ceramic: each class has its own design
     const x = findSku(sku); const buf = await renderFull({ sku, vehicle_class: x.variant.cls, workshop_only: false, recipient_name: 'Wanjiru', purchaser_name: 'Sandra', message: null, code: '7K2M-9XPA', expires_on: '2027-06-02' });
-    assert.equal((await sharp(buf).metadata()).width, 1600); seen.add(sku);
+    assert.equal((await sharp(buf).metadata()).width, 1600);
   }
-  assert.equal(seen.size, 9);
   console.log('    ' + sizes.join('\n    '));
 });
 test('panel text is at least 48px and the redemption code at least 72px on the 1600px canvas', async () => {
